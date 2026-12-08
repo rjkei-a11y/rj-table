@@ -35,6 +35,8 @@
   const tsukeCancelableJoinsRef = ref(db, 'tsukemawashiCancelableJoins');
   const teamDefsRef = ref(db, 'teamDefs');
   const firstRef = ref(db, 'firstGroups');
+  const guestTrashRef = ref(db, 'guestTrash');
+  const firstGroupTrashRef = ref(db, 'firstGroupTrash');
   const backupRef = ref(db, 'resetBackup');
   const aliasRef = ref(db, 'staffAliases');
   const baanaiRef = ref(db, 'baanai');
@@ -59,14 +61,6 @@
   window.fbSaveGuest = function(guest) {
     if (isViewOnlyMode() || !guest || guest.id == null) return;
     set(ref(db, 'guests/g' + guest.id), guest).catch(e => console.error('FB save guest error:', e));
-  };
-  // 行番号(rowNum)だけをピンポイントで更新する（行番号の自動詰め直し専用）。
-  // 詰め直しはユーザー操作を伴わずレンダリングのたびに自動発火しうる処理のため、
-  // ゲスト全体を書き込むと、手元のデータの一部が古い場合に他の項目（卓番・来店フラグ等）
-  // まで巻き込んで古い内容で上書きしてしまう恐れがある。rowNumだけに絞ることでその被害を防ぐ
-  window.fbUpdateGuestRowNum = function(id, rowNum) {
-    if (isViewOnlyMode() || id == null) return;
-    update(ref(db, 'guests/g' + id), { rowNum }).catch(e => console.error('FB update rowNum error:', e));
   };
   // ゲスト1件のうち、変更のあったフィールドだけを更新する（通常の編集操作全般で使う汎用版）。
   // set()と違い、指定していないフィールドには一切触れないので、手元のデータの一部が古くても
@@ -192,6 +186,18 @@
   window.fbClearAllFirstGroups = function() {
     if (isViewOnlyMode()) return;
     set(firstRef, null).catch(e => console.error('FB clear firstGroups error:', e));
+  };
+
+  // 卓一覧のゴミ箱（削除したゲスト行を直近10件まで保管し、選んで復元できるようにする）。
+  // 件数が少なく済むため、差分更新ではなく毎回配列全体を上書きする
+  window.fbSaveGuestTrash = function(trashArr) {
+    if (isViewOnlyMode()) return;
+    set(guestTrashRef, (trashArr && trashArr.length) ? trashArr : null).catch(e => console.error('FB guestTrash save error:', e));
+  };
+  // 初回のゴミ箱（削除した初回組を直近10件まで保管し、選んで復元できるようにする）
+  window.fbSaveFirstGroupTrash = function(trashArr) {
+    if (isViewOnlyMode()) return;
+    set(firstGroupTrashRef, (trashArr && trashArr.length) ? trashArr : null).catch(e => console.error('FB firstGroupTrash save error:', e));
   };
 
   // Firebaseにリセット直前のバックアップを保存
@@ -530,6 +536,19 @@
     }
   });
 
+  // Firebaseから卓一覧のゴミ箱（削除したゲスト行）をリアルタイム受信
+  onValue(guestTrashRef, (snapshot) => {
+    const data = snapshot.val();
+    window.guestTrash = Array.isArray(data) ? data : (data && typeof data === 'object' ? Object.values(data) : []);
+    if (typeof renderGuestTrashModalIfOpen === 'function') renderGuestTrashModalIfOpen();
+  });
+  // Firebaseから初回のゴミ箱（削除した初回組）をリアルタイム受信
+  onValue(firstGroupTrashRef, (snapshot) => {
+    const data = snapshot.val();
+    window.firstGroupTrash = Array.isArray(data) ? data : (data && typeof data === 'object' ? Object.values(data) : []);
+    if (typeof renderFirstGroupTrashModalIfOpen === 'function') renderFirstGroupTrashModalIfOpen();
+  });
+
   // Firebaseからリセットバックアップをリアルタイム受信（別端末からの復元にも対応）
   onValue(backupRef, (snapshot) => {
     const data = snapshot.val();
@@ -795,6 +814,7 @@
 <!-- 卓一覧パネル -->
 <div class="panel" id="panel-tables">
   <div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:8px;">
+    <button id="guestTrashBtn" onclick="openGuestTrashModal()" style="background:none;border:1px solid var(--border);border-radius:6px;color:var(--text-dim);font-size:11px;padding:6px 12px;cursor:pointer;font-family:var(--font-main);">♻️ ゴミ箱</button>
     <button id="printTablesBtn" onclick="printTablesList()" style="background:none;border:1px solid var(--border);border-radius:6px;color:var(--text-dim);font-size:11px;padding:6px 12px;cursor:pointer;font-family:var(--font-main);">🖨 印刷</button>
     <button id="manageModalBtn" onclick="openManageModal()" style="background:none;border:1px solid var(--border);border-radius:6px;color:var(--text-dim);font-size:11px;padding:6px 12px;cursor:pointer;font-family:var(--font-main);">📝 一覧管理</button>
   </div>
@@ -810,7 +830,8 @@
   <div style="font-size:14px;color:var(--text-dim);margin-bottom:8px;" id="firstStats"></div>
   <div style="display:flex;gap:8px;margin-bottom:10px;align-items:center;">
     <button class="btn btn-ghost btn-sm" id="firstAddBtn" onclick="addFirstRow()">＋ 追加</button>
-    <button class="btn btn-ghost btn-sm" id="firstClearBtn" onclick="clearFirstData()" style="margin-left:auto;color:#c0392b;border-color:#c0392b;">🗑 全クリア</button>
+    <button class="btn btn-ghost btn-sm" id="firstGroupTrashBtn" onclick="openFirstGroupTrashModal()" style="margin-left:auto;">♻️ ゴミ箱</button>
+    <button class="btn btn-ghost btn-sm" id="firstClearBtn" onclick="clearFirstData()" style="color:#c0392b;border-color:#c0392b;">🗑 全クリア</button>
   </div>
   <div style="overflow-x:auto;">
     <table class="paper-table" id="firstTable">
@@ -1180,14 +1201,18 @@ function applyRole(role) {
     // 集計も内勤（admin）のみ閲覧可能
     const summaryBtn = document.getElementById('summaryBtn');
     if (summaryBtn) summaryBtn.style.display = 'none';
-    // 初回タブはキャストロールでは閲覧専用（追加・全クリアボタンを非表示）
+    // 初回タブはキャストロールでは閲覧専用（追加・全クリア・ゴミ箱ボタンを非表示）
     const firstAddBtn = document.getElementById('firstAddBtn');
     if (firstAddBtn) firstAddBtn.style.display = 'none';
     const firstClearBtn = document.getElementById('firstClearBtn');
     if (firstClearBtn) firstClearBtn.style.display = 'none';
-    // 卓一覧タブはキャストロールでは閲覧専用（一覧管理ボタンを非表示）
+    const firstGroupTrashBtn = document.getElementById('firstGroupTrashBtn');
+    if (firstGroupTrashBtn) firstGroupTrashBtn.style.display = 'none';
+    // 卓一覧タブはキャストロールでは閲覧専用（一覧管理・ゴミ箱ボタンを非表示。復元も編集にあたるため内勤限定）
     const manageModalBtn = document.getElementById('manageModalBtn');
     if (manageModalBtn) manageModalBtn.style.display = 'none';
+    const guestTrashBtn = document.getElementById('guestTrashBtn');
+    if (guestTrashBtn) guestTrashBtn.style.display = 'none';
     // 報告状況の「元に戻す」は内勤（admin）のみ操作可能
     const clearStatusBtn = document.getElementById('clearStatusBtn');
     if (clearStatusBtn) clearStatusBtn.style.display = 'none';
@@ -2556,24 +2581,8 @@ function renderTables() {
   const container = document.getElementById('assignedTables');
   const MAX_ROWS = 30;
 
-  // 表示前に行番号を詰め直す（他端末から隙間のあるデータを受信した場合も自動修復）
-  const beforeRepackMap = {};
-  guests.forEach(g => { beforeRepackMap[g.id] = g.rowNum; });
+  // 表示前に空行だけを除去する（No.は安定しているため詰め直しはしない）
   repackRowNums();
-  // 詰め直しでrowNumが変わったゲストだけ、rowNumフィールドだけをピンポイントでサーバーに反映する。
-  // この経路はユーザー操作を伴わずレンダリングのたびに自動発火しうるため、ゲストのデータを丸ごと
-  // 送ってしまうと、手元のデータの一部（卓番・来店フラグ等）が他端末の変更をまだ反映できていない場合に、
-  // それらまで巻き込んで古い内容で上書きしてしまう恐れがある。rowNumだけに絞ることでその被害を防ぐ
-  let repackChanged = false;
-  guests.forEach(g => {
-    if (beforeRepackMap[g.id] !== g.rowNum) {
-      repackChanged = true;
-      if (window.fbUpdateGuestRowNum) window.fbUpdateGuestRowNum(g.id, g.rowNum);
-    }
-  });
-  if (repackChanged) {
-    try { localStorage.setItem('tableManager_guests', JSON.stringify(guests)); } catch(e) {}
-  }
 
   // No.ごとにゲストをマップ（rowNum = 行番号）
   const rowMap = {};
@@ -4986,15 +4995,15 @@ function clearFirstData() {
 }
 
 function doClearFirstData() {
-  const backup = JSON.parse(JSON.stringify(firstGroups));
-  const backupGid = firstGid, backupRid = firstRid;
-  // 消去する前に、今まさに着いている人がいれば記録を残しながら全員離席させておく。
+  // 消去する前に、今まさに着いている人がいれば記録を残しながら全員離席させておき、
+  // その上で1件ずつゴミ箱に保管する（個別削除と同じ仕組みで、後から選んで復元できるようにする）。
   // そうしないと消去後もtsukeActiveに消えた卓(first_◯)への参照だけが残ってしまい、
   // 元に戻しても復活しない「行方不明」状態になる（deleteFirstGroupには元々あった安全策が
   // 全クリアには無かったために実際に起きた不具合）
   firstGroups.forEach(g => {
     releaseTsukeActiveForGuest('first_' + g.id);
     if (window._tsukeNextPicks) delete window._tsukeNextPicks['first_' + g.id];
+    pushFirstGroupToTrash(g);
   });
   firstGroups = [];
   firstGid = 1;
@@ -5003,13 +5012,6 @@ function doClearFirstData() {
   renderFirstTab();
   renderTsukeModalIfOpen();
   showToast('消去しました');
-  offerUndo('初回データを消去しました', () => {
-    firstGroups = backup;
-    firstGid = backupGid;
-    firstRid = backupRid;
-    saveFirstData();
-    renderFirstTab();
-  });
 }
 
 // 初回の1行が「対応完了」扱いかどうか判定する（飲直になった、または終了フラグが立っている）
@@ -5452,8 +5454,6 @@ function deleteFirstGroup(gid) {
 function doDeleteFirstGroup(gid) {
   const g = firstGroups.find(x => x.id === gid);
   if (!g) return;
-  const backup = JSON.parse(JSON.stringify(g));
-  const idx = firstGroups.findIndex(x => x.id === gid);
   releaseTsukeActiveForGuest('first_' + gid);
   if (window._tsukeNextPicks) delete window._tsukeNextPicks['first_' + gid];
   firstGroups = firstGroups.filter(x => x.id !== gid);
@@ -5461,12 +5461,7 @@ function doDeleteFirstGroup(gid) {
   renderFirstTab();
   renderTsukeModalIfOpen();
   showToast('削除しました');
-  offerUndo('組を削除しました', () => {
-    firstGroups.splice(Math.min(idx, firstGroups.length), 0, backup);
-    saveFirstData();
-    renderFirstTab();
-    renderTsukeModalIfOpen();
-  });
+  pushFirstGroupToTrash(g);
 }
 
 let _holdTimer2 = null;
@@ -6217,10 +6212,9 @@ function confirmDelete(id, afterExpr) {
 }
 
 function repackRowNums() {
-  // データがある行だけ詰め直す（空行は除外して削除）
+  // 空行（データが無い行）だけを取り除く。No.（rowNum）自体は、行を削除してもズレないよう
+  // ここでは振り直さない（ゴミ箱からの復元時に「元のNo.に戻す」が成立するようにするための仕様）
   guests = guests.filter(g => g.name || g.tanto || g.tableNum);
-  const sorted = guests.sort((a,b) => Number(a.rowNum||0) - Number(b.rowNum||0));
-  sorted.forEach((g, i) => { g.rowNum = String(i + 1); });
 }
 
 function toggleBottle(id) {
@@ -6255,26 +6249,16 @@ function deleteGuest(id) {
   if (localStorage.getItem('rj_role') !== 'admin') { showToast('この操作は内勤のみ可能です'); return; }
   const g = guests.find(x => x.id === id);
   if (!g) return;
-  const backup = JSON.parse(JSON.stringify(g));
-  const label = g.name || g.tanto || ('No.' + g.rowNum);
   guests = guests.filter(x => x.id !== id);
-  repackRowNums();
   saveToStorage();
   // 差分比較を待たず、削除対象のIDに対して直接Firebaseへ削除指示を送る（比較タイミングのズレで消えない事態を防ぐ）
   if (window.fbRemoveGuest) window.fbRemoveGuest(id);
-  syncPendingStatusAfterReportRemoved(backup.tanto);
+  syncPendingStatusAfterReportRemoved(g.tanto);
+  pushGuestToTrash(g);
   renderTables();
   renderStaffStatus();
   renderFloorStatus();
   showToast('削除しました');
-  offerUndo(`「${label}」を削除しました`, () => {
-    guests.push(backup);
-    repackRowNums();
-    saveToStorage();
-    renderTables();
-    renderStaffStatus();
-    renderFloorStatus();
-  });
 }
 
 // ===== STATS =====
@@ -6759,27 +6743,17 @@ function doDeleteMyReservation(id) {
   const g = guests.find(x => x.id === id);
   if (!g) return;
   if (!canEditTable(g)) { showToast('自分の担当分のみ削除できます'); return; }
-  const backup = JSON.parse(JSON.stringify(g));
-  const label = formatGuestDisplayName(g.name);
   guests = guests.filter(x => x.id !== id);
-  repackRowNums();
   saveToStorage();
   if (window.fbRemoveGuest) window.fbRemoveGuest(id);
-  syncPendingStatusAfterReportRemoved(backup.tanto);
+  syncPendingStatusAfterReportRemoved(g.tanto);
+  pushGuestToTrash(g);
   renderTables();
   renderStaffStatus();
   renderFloorStatus();
   renderMyTodaySummary();
   openMyReportsModal();
   showToast('削除しました');
-  offerUndo(`「${label}」を削除しました`, () => {
-    guests.push(backup);
-    repackRowNums();
-    saveToStorage();
-    renderTables();
-    renderFloorStatus();
-    renderMyTodaySummary();
-  });
 }
 
 function promptIdentityModal(onDone) {
@@ -7298,6 +7272,13 @@ function doResetReports(dateKey) {
   // 古い◯がそのまま蘇って表示されてしまう（退店・終了の都度クリアするだけでは、
   // この「日付をまたいだid再利用」のケースまでは防げないため、リセット時にも必ず消す）
   window._tsukeNextPicks = {};
+  // ゴミ箱（卓一覧・初回それぞれの削除項目）も翌営業日に持ち越さないよう、ここで空にする
+  window.guestTrash = [];
+  window.firstGroupTrash = [];
+  if (window.fbSaveGuestTrash) window.fbSaveGuestTrash([]);
+  if (window.fbSaveFirstGroupTrash) window.fbSaveFirstGroupTrash([]);
+  renderGuestTrashModalIfOpen();
+  renderFirstGroupTrashModalIfOpen();
   // ヘアメ時間も当日限りのデータなので、翌営業日に古い時刻が残らないようクリアする
   window.staffHairMakeStart = {};
   window._hairMakeUnmatched = [];
@@ -9000,7 +8981,14 @@ function saveEdit(id) {
   const g = guests.find(x => x.id === id);
   if (!g) return;
   const oldTableNum = g.tableNum;
-  g.rowNum = document.getElementById('e-rownum').value || null;
+  const newRowNum = document.getElementById('e-rownum').value || null;
+  // No.は行を削除しても自動では詰め直されなくなったため、手入力で他のゲストと同じNo.を
+  // 指定してしまうと「2人が同じNo.」の状態がそのまま残ってしまう。保存前に必ず衝突を防ぐ
+  if (newRowNum && guests.some(x => x.id !== id && String(x.rowNum) === String(newRowNum))) {
+    showToast(`No.${newRowNum}は既に使われています`);
+    return;
+  }
+  g.rowNum = newRowNum;
   g.tableNum = toHalfWidthAlnum(document.getElementById('e-table').value);
   g.name = document.getElementById('e-name').value;
   g.arrive = toHalfWidthTimeText(document.getElementById('e-arrive').value);
@@ -9631,35 +9619,197 @@ window.addEventListener('resize', () => {
   setTimeout(updateFixedTop, 50);
 });
 
-// ===== 汎用の「元に戻す」通知バー（削除・全クリアなどで使い回す） =====
-let _lastUndo = null;
-// 「元に戻す」バーの表示時間。元は8秒→20秒と延長してきたが、まだ短く感じることがあったため60秒(1分)にした
-const UNDO_BAR_DURATION_MS = 60000;
+// ===== ゴミ箱（削除項目の復元） =====
+// 以前はトースト下に数十秒だけ出る「元に戻す」バーだったが、気づいた時にはもう消えている、
+// という問題があったため、恒久的なゴミ箱ボタン＋一覧モーダルに置き換えた。
+// 卓一覧（guests）と初回（firstGroups）はそれぞれ別のゴミ箱を持ち、最大10件まで新しい順に保管する。
+// 本日分リセットのタイミングで両方とも空にする（doResetReports内）
+const GUEST_TRASH_MAX = 10;
+const FIRST_GROUP_TRASH_MAX = 10;
 
-function offerUndo(label, undoFn) {
-  _lastUndo = undoFn;
-  let el = document.getElementById('undoBar');
-  if (!el) {
-    el = document.createElement('div');
-    el.id = 'undoBar';
-    // z-indexは付け回しのフルスクリーン画面（z-index:1012）など、既存のどのモーダルよりも
-    // 必ず手前に表示されるよう高めの値にしている（このバー自体はトーストの下に出るだけなので邪魔にはならない）
-    el.style.cssText = 'position:fixed;bottom:80px;left:50%;transform:translateX(-50%);background:#242424;border:1px solid var(--accent-dim);border-radius:8px;padding:10px 14px;display:flex;align-items:center;gap:12px;z-index:2000;box-shadow:0 4px 16px rgba(0,0,0,0.5);max-width:90vw;';
-    document.body.appendChild(el);
-  }
-  el.innerHTML = `<span style="font-size:13px;color:var(--text);white-space:nowrap;">${label}</span><button onclick="runUndo()" style="background:none;border:1px solid var(--accent);border-radius:4px;color:var(--accent);font-size:12px;padding:4px 10px;cursor:pointer;font-family:var(--font-main);font-weight:700;white-space:nowrap;">元に戻す</button>`;
-  el.style.display = 'flex';
-  clearTimeout(el._hideTimer);
-  el._hideTimer = setTimeout(() => { el.style.display = 'none'; _lastUndo = null; }, UNDO_BAR_DURATION_MS);
+// ----- 卓一覧のゴミ箱 -----
+function pushGuestToTrash(guest) {
+  if (!Array.isArray(window.guestTrash)) window.guestTrash = [];
+  window.guestTrash.unshift({ guest: JSON.parse(JSON.stringify(guest)), deletedAt: Date.now() });
+  if (window.guestTrash.length > GUEST_TRASH_MAX) window.guestTrash.length = GUEST_TRASH_MAX;
+  if (window.fbSaveGuestTrash) window.fbSaveGuestTrash(window.guestTrash);
+  renderGuestTrashModalIfOpen();
 }
 
-function runUndo() {
-  if (!_lastUndo) return;
-  _lastUndo();
-  const el = document.getElementById('undoBar');
-  if (el) el.style.display = 'none';
-  _lastUndo = null;
-  showToast('元に戻しました');
+function restoreGuestFromTrash(index) {
+  if (!Array.isArray(window.guestTrash) || !window.guestTrash[index]) return;
+  const g = JSON.parse(JSON.stringify(window.guestTrash[index].guest));
+  // 元のNo.がまだ空いていればそのまま使い、既に別のゲストに使われていたら空いている最小の番号に差し替える
+  const occupiedNums = new Set(guests.map(x => Number(x.rowNum)));
+  if (!g.rowNum || occupiedNums.has(Number(g.rowNum))) {
+    let n = 1;
+    while (occupiedNums.has(n)) n++;
+    g.rowNum = String(n);
+  }
+  // idは原則そのまま復元する（付け回しの着席中タイマー・対応済み記録がこのidで紐付いているため）。
+  // 万一すでに同じidのゲストが存在する場合だけ、新しいidを振り直す（通常は起こらない保険）
+  if (g.id == null || guests.some(x => x.id === g.id)) {
+    g.id = nextId++;
+  } else if (nextId <= g.id) {
+    nextId = g.id + 1;
+  }
+  guests.push(g);
+  window.guestTrash.splice(index, 1);
+  saveToStorage();
+  if (window.fbSaveGuestTrash) window.fbSaveGuestTrash(window.guestTrash);
+  renderTables();
+  renderStaffStatus();
+  renderFloorStatus();
+  renderGuestTrashModalIfOpen();
+  showToast(`「${g.name || g.tanto || ('No.' + g.rowNum)}」を復元しました`);
+}
+
+function discardGuestFromTrash(index) {
+  if (!Array.isArray(window.guestTrash) || !window.guestTrash[index]) return;
+  window.guestTrash.splice(index, 1);
+  if (window.fbSaveGuestTrash) window.fbSaveGuestTrash(window.guestTrash);
+  renderGuestTrashModalIfOpen();
+}
+
+function openGuestTrashModal() {
+  let modal = document.getElementById('guestTrashModal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.id = 'guestTrashModal';
+    document.body.appendChild(modal);
+  }
+  renderGuestTrashModalContent();
+  modal.classList.add('show');
+}
+
+function renderGuestTrashModalContent() {
+  const modal = document.getElementById('guestTrashModal');
+  if (!modal) return;
+  const trash = Array.isArray(window.guestTrash) ? window.guestTrash : [];
+  let rows = '';
+  if (trash.length === 0) {
+    rows = `<div style="padding:16px;text-align:center;color:var(--text-dim);font-size:13px;">ゴミ箱は空です</div>`;
+  } else {
+    trash.forEach((entry, i) => {
+      const g = entry.guest || {};
+      const label = g.name || g.tanto || ('No.' + (g.rowNum || '—'));
+      const sub = [g.tableNum ? '卓' + g.tableNum : '', g.tanto || ''].filter(Boolean).join(' / ');
+      rows += `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 4px;border-bottom:1px solid var(--border);">
+          <div style="font-size:13px;color:var(--text);">
+            <div>${label}</div>
+            <div style="font-size:11px;color:var(--text-dim);">${sub}</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="btn btn-ghost btn-sm" onclick="restoreGuestFromTrash(${i})">復元</button>
+            <button class="btn btn-ghost btn-sm" style="color:#c0392b;border-color:#c0392b;" onclick="discardGuestFromTrash(${i})">完全に削除</button>
+          </div>
+        </div>`;
+    });
+  }
+  modal.innerHTML = `
+    <div class="modal">
+      <div class="modal-header">
+        <span>♻️ 卓一覧のゴミ箱（最大${GUEST_TRASH_MAX}件・本日分リセットで空になります）</span>
+        <button onclick="document.getElementById('guestTrashModal').classList.remove('show')" style="background:none;border:none;color:var(--text-dim);font-size:18px;cursor:pointer;">✕</button>
+      </div>
+      <div class="modal-body" style="overflow-y:auto;max-height:65vh;">${rows}</div>
+    </div>`;
+}
+
+function renderGuestTrashModalIfOpen() {
+  const modal = document.getElementById('guestTrashModal');
+  if (modal && modal.classList.contains('show')) renderGuestTrashModalContent();
+}
+
+// ----- 初回のゴミ箱 -----
+function pushFirstGroupToTrash(group) {
+  if (!Array.isArray(window.firstGroupTrash)) window.firstGroupTrash = [];
+  window.firstGroupTrash.unshift({ group: JSON.parse(JSON.stringify(group)), deletedAt: Date.now() });
+  if (window.firstGroupTrash.length > FIRST_GROUP_TRASH_MAX) window.firstGroupTrash.length = FIRST_GROUP_TRASH_MAX;
+  if (window.fbSaveFirstGroupTrash) window.fbSaveFirstGroupTrash(window.firstGroupTrash);
+  renderFirstGroupTrashModalIfOpen();
+}
+
+function restoreFirstGroupFromTrash(index) {
+  if (!Array.isArray(window.firstGroupTrash) || !window.firstGroupTrash[index]) return;
+  const g = JSON.parse(JSON.stringify(window.firstGroupTrash[index].group));
+  // idも同様に、原則そのまま復元する（念のため衝突時だけ振り直す）
+  if (g.id == null || firstGroups.some(x => x.id === g.id)) {
+    g.id = firstGid++;
+  } else if (firstGid <= g.id) {
+    firstGid = g.id + 1;
+  }
+  (g.rows || []).forEach(r => { if (r.id != null && firstRid <= r.id) firstRid = r.id + 1; });
+  // 初回には卓一覧のNo.のような保存済みの位置情報が無いため、元の順序に戻す必要はなく、末尾に追加すればよい
+  firstGroups.push(g);
+  window.firstGroupTrash.splice(index, 1);
+  saveFirstData();
+  if (window.fbSaveFirstGroupTrash) window.fbSaveFirstGroupTrash(window.firstGroupTrash);
+  renderFirstTab();
+  renderTsukeModalIfOpen();
+  renderFirstGroupTrashModalIfOpen();
+  showToast('復元しました');
+}
+
+function discardFirstGroupFromTrash(index) {
+  if (!Array.isArray(window.firstGroupTrash) || !window.firstGroupTrash[index]) return;
+  window.firstGroupTrash.splice(index, 1);
+  if (window.fbSaveFirstGroupTrash) window.fbSaveFirstGroupTrash(window.firstGroupTrash);
+  renderFirstGroupTrashModalIfOpen();
+}
+
+function openFirstGroupTrashModal() {
+  let modal = document.getElementById('firstGroupTrashModal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.id = 'firstGroupTrashModal';
+    document.body.appendChild(modal);
+  }
+  renderFirstGroupTrashModalContent();
+  modal.classList.add('show');
+}
+
+function renderFirstGroupTrashModalContent() {
+  const modal = document.getElementById('firstGroupTrashModal');
+  if (!modal) return;
+  const trash = Array.isArray(window.firstGroupTrash) ? window.firstGroupTrash : [];
+  let rows = '';
+  if (trash.length === 0) {
+    rows = `<div style="padding:16px;text-align:center;color:var(--text-dim);font-size:13px;">ゴミ箱は空です</div>`;
+  } else {
+    trash.forEach((entry, i) => {
+      const g = entry.group || {};
+      const count = parseInt(g.count) || 1;
+      const names = (g.rows || []).map(r => r.name).filter(Boolean).join('・');
+      const sub = [g.tableNum ? '卓' + g.tableNum : '', count + '名', names].filter(Boolean).join(' / ');
+      rows += `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 4px;border-bottom:1px solid var(--border);">
+          <div style="font-size:13px;color:var(--text);">
+            <div>${sub}</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="btn btn-ghost btn-sm" onclick="restoreFirstGroupFromTrash(${i})">復元</button>
+            <button class="btn btn-ghost btn-sm" style="color:#c0392b;border-color:#c0392b;" onclick="discardFirstGroupFromTrash(${i})">完全に削除</button>
+          </div>
+        </div>`;
+    });
+  }
+  modal.innerHTML = `
+    <div class="modal">
+      <div class="modal-header">
+        <span>♻️ 初回のゴミ箱（最大${FIRST_GROUP_TRASH_MAX}件・本日分リセットで空になります）</span>
+        <button onclick="document.getElementById('firstGroupTrashModal').classList.remove('show')" style="background:none;border:none;color:var(--text-dim);font-size:18px;cursor:pointer;">✕</button>
+      </div>
+      <div class="modal-body" style="overflow-y:auto;max-height:65vh;">${rows}</div>
+    </div>`;
+}
+
+function renderFirstGroupTrashModalIfOpen() {
+  const modal = document.getElementById('firstGroupTrashModal');
+  if (modal && modal.classList.contains('show')) renderFirstGroupTrashModalContent();
 }
 
 // ===== TOAST =====
