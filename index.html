@@ -142,6 +142,13 @@
     if (isViewOnlyMode()) return;
     set(ref(db, 'tsukemawashiLog/' + logId), entry).catch(e => console.error('FB tsukeLog save error:', e));
   };
+  // 付け回し：本日分リセットの「元に戻す」専用。通常の離席記録は上の1件ずつの保存を使うが、
+  // 復元時はリセット前のtsukeLog全体をまとめて書き戻す必要があるため、全体を上書きするこちらを使う
+  window.fbSaveTsukeLogAll = function(logObj) {
+    if (isViewOnlyMode()) return;
+    const hasData = logObj && Object.keys(logObj).length > 0;
+    set(tsukeLogRef, hasData ? logObj : null).catch(e => console.error('FB tsukeLog restore error:', e));
+  };
   // 付け回し：「着」誤操作のキャンセル印を保存する。端末内だけの状態にしていると、ページの
   // 再読み込み（バックグラウンド化したタブの自動リロード等）だけで印が消えてしまい、本来まだ
   // キャンセルできるはずの操作がキャンセルできなくなってしまうため、他の付け回し状態と同様に
@@ -7244,6 +7251,11 @@ function doResetReports(dateKey) {
     firstGroups: JSON.parse(JSON.stringify(firstGroups)),
     staffDayStatus: JSON.parse(JSON.stringify(staffDayStatus)),
     baanai: currentBaanai,
+    // 付け回しの着席中の状態・履歴もバックアップしておく。これが無いと「元に戻す」をしても
+    // guests/firstGroupsは復元されるのに、初回卓数（tsukeLog/tsukeActive基準で集計）だけ
+    // 復元されず0のままになってしまう
+    tsukeActive: JSON.parse(JSON.stringify(window.tsukeActive || {})),
+    tsukeLog: JSON.parse(JSON.stringify(window.tsukeLog || {})),
     timestamp: Date.now()
   };
   try { localStorage.setItem('rj_resetBackup', JSON.stringify(backup)); } catch(e) {}
@@ -7564,10 +7576,17 @@ function doUndoReset() {
   if (baanaiInput) baanaiInput.value = backup.baanai || '';
   updateBaanaiBar(backup.baanai || '');
 
+  // 付け回しの着席中の状態・履歴も復元する（初回卓数等の集計がこれを基準にしているため）
+  window.tsukeActive = (backup.tsukeActive && typeof backup.tsukeActive === 'object') ? backup.tsukeActive : {};
+  window.tsukeLog = (backup.tsukeLog && typeof backup.tsukeLog === 'object') ? backup.tsukeLog : {};
+  if (window.fbSaveTsukeActive) window.fbSaveTsukeActive(window.tsukeActive);
+  if (window.fbSaveTsukeLogAll) window.fbSaveTsukeLogAll(window.tsukeLog);
+
   renderTables();
   renderStaffStatus();
   renderFirstTab();
   renderFloorStatus();
+  if (typeof renderTsukeModalIfOpen === 'function') renderTsukeModalIfOpen();
   if (document.getElementById('panel-view') && document.getElementById('panel-view').classList.contains('active')) renderView();
   showToast('リセット前の状態に復元しました');
 }
