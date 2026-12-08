@@ -5436,8 +5436,30 @@ function deleteFirstGroup(gid) {
   if (localStorage.getItem('rj_role') !== 'admin') { showToast('この操作は内勤のみ可能です'); return; }
   let overlay = document.getElementById('deleteOverlay');
   if (!overlay) { overlay = document.createElement('div'); overlay.id='deleteOverlay'; overlay.style.cssText='position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.7);z-index:999;display:flex;align-items:center;justify-content:center;padding:16px;'; document.body.appendChild(overlay); }
-  overlay.innerHTML = `<div style="background:#1a1a1a;border:1px solid #333;border-radius:10px;padding:24px;max-width:300px;width:100%;text-align:center;"><div style="font-size:14px;color:#f0ece0;margin-bottom:16px;">この組を削除しますか？</div><div style="display:flex;gap:10px;"><button onclick="document.getElementById('deleteOverlay').style.display='none'" style="flex:1;padding:10px;background:transparent;border:1px solid #555;border-radius:6px;color:#888;font-size:13px;cursor:pointer;">キャンセル</button><button onclick="document.getElementById('deleteOverlay').style.display='none';releaseTsukeActiveForGuest('first_${gid}');if(window._tsukeNextPicks)delete window._tsukeNextPicks['first_${gid}'];firstGroups=firstGroups.filter(x=>x.id!==${gid});saveFirstData();renderFirstTab();renderTsukeModalIfOpen();" style="flex:1;padding:10px;background:#c0392b;border:none;border-radius:6px;color:#fff;font-size:13px;font-weight:700;cursor:pointer;">削除</button></div></div>`;
+  overlay.innerHTML = `<div style="background:#1a1a1a;border:1px solid #333;border-radius:10px;padding:24px;max-width:300px;width:100%;text-align:center;"><div style="font-size:14px;color:#f0ece0;margin-bottom:16px;">この組を削除しますか？</div><div style="display:flex;gap:10px;"><button onclick="document.getElementById('deleteOverlay').style.display='none'" style="flex:1;padding:10px;background:transparent;border:1px solid #555;border-radius:6px;color:#888;font-size:13px;cursor:pointer;">キャンセル</button><button onclick="document.getElementById('deleteOverlay').style.display='none';doDeleteFirstGroup(${gid});" style="flex:1;padding:10px;background:#c0392b;border:none;border-radius:6px;color:#fff;font-size:13px;font-weight:700;cursor:pointer;">削除</button></div></div>`;
   overlay.style.display='flex';
+}
+
+// この組の削除を実行する。卓一覧の削除・初回の全クリアと同じく、削除前の内容を覚えておき
+// 「元に戻す」バーから復元できるようにする（これまでこの単体削除だけ元に戻す手段が無かった）
+function doDeleteFirstGroup(gid) {
+  const g = firstGroups.find(x => x.id === gid);
+  if (!g) return;
+  const backup = JSON.parse(JSON.stringify(g));
+  const idx = firstGroups.findIndex(x => x.id === gid);
+  releaseTsukeActiveForGuest('first_' + gid);
+  if (window._tsukeNextPicks) delete window._tsukeNextPicks['first_' + gid];
+  firstGroups = firstGroups.filter(x => x.id !== gid);
+  saveFirstData();
+  renderFirstTab();
+  renderTsukeModalIfOpen();
+  showToast('削除しました');
+  offerUndo('組を削除しました', () => {
+    firstGroups.splice(Math.min(idx, firstGroups.length), 0, backup);
+    saveFirstData();
+    renderFirstTab();
+    renderTsukeModalIfOpen();
+  });
 }
 
 let _holdTimer2 = null;
@@ -9556,6 +9578,9 @@ window.addEventListener('resize', () => {
 
 // ===== 汎用の「元に戻す」通知バー（削除・全クリアなどで使い回す） =====
 let _lastUndo = null;
+// 「元に戻す」バーの表示時間。以前は8秒だったが、気づいた時には間に合わず戻しそびれることが
+// あったため、余裕を持って押せるよう20秒に延長した
+const UNDO_BAR_DURATION_MS = 20000;
 
 function offerUndo(label, undoFn) {
   _lastUndo = undoFn;
@@ -9571,7 +9596,7 @@ function offerUndo(label, undoFn) {
   el.innerHTML = `<span style="font-size:13px;color:var(--text);white-space:nowrap;">${label}</span><button onclick="runUndo()" style="background:none;border:1px solid var(--accent);border-radius:4px;color:var(--accent);font-size:12px;padding:4px 10px;cursor:pointer;font-family:var(--font-main);font-weight:700;white-space:nowrap;">元に戻す</button>`;
   el.style.display = 'flex';
   clearTimeout(el._hideTimer);
-  el._hideTimer = setTimeout(() => { el.style.display = 'none'; _lastUndo = null; }, 8000);
+  el._hideTimer = setTimeout(() => { el.style.display = 'none'; _lastUndo = null; }, UNDO_BAR_DURATION_MS);
 }
 
 function runUndo() {
