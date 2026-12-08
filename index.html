@@ -9578,9 +9578,8 @@ window.addEventListener('resize', () => {
 
 // ===== 汎用の「元に戻す」通知バー（削除・全クリアなどで使い回す） =====
 let _lastUndo = null;
-// 「元に戻す」バーの表示時間。以前は8秒だったが、気づいた時には間に合わず戻しそびれることが
-// あったため、余裕を持って押せるよう20秒に延長した
-const UNDO_BAR_DURATION_MS = 20000;
+// 「元に戻す」バーの表示時間。元は8秒→20秒と延長してきたが、まだ短く感じることがあったため60秒(1分)にした
+const UNDO_BAR_DURATION_MS = 60000;
 
 function offerUndo(label, undoFn) {
   _lastUndo = undoFn;
