@@ -8576,6 +8576,17 @@ function summaryColgroup() {
   return '<colgroup>' + SUMMARY_COL_WIDTHS.map(w => `<col style="width:${w}px;">`).join('') + '</colgroup>';
 }
 
+// 「今日」タブがまだリセット前（ライブ）の時に、「日別」タブで手動修正済みの値があれば、
+// ライブ計算の結果の上に重ねて表示する。手動修正していない項目・キャストは、営業継続中なので
+// 引き続き増え続けるライブ計算の値がそのまま見える（修正した項目だけがその値で固定表示される）
+function mergeManualEditsIntoLiveSummary(liveSummary, savedLog) {
+  const merged = JSON.parse(JSON.stringify(liveSummary));
+  [...SUMMARY_COL_FIELDS, 'paidOffCount'].forEach(field => {
+    if (savedLog[field]) merged[field] = Object.assign({}, merged[field], savedLog[field]);
+  });
+  return merged;
+}
+
 // 集計テーブルを「固定表示するヘッダー部分」と「縦横スクロールする本体部分」に分けて返す
 // （sticky指定に頼らず、スクロール領域そのものの外にヘッダーを出すことで確実に固定する）
 // editable=trueの場合、各セルを直接編集できる入力欄にする（過去日の報告漏れなどを手動で直すための機能）
@@ -8689,7 +8700,14 @@ function renderSummaryModalContent() {
       // 保存済みログの有無だけでは「リセット済み」と誤判定してしまうようになったための対応
       const actuallyReset = guests.length === 0 && (firstGroups || []).length === 0;
       const savedLog = getSavedDailyLog(getTodayKey());
-      const built = buildSummaryTable((actuallyReset && savedLog) ? savedLog : computeDailySummary());
+      // まだリセット前でも、「日別」タブで手動修正済み（_manuallyEdited）の値があれば、
+      // ライブ計算の結果にその修正を重ねて表示する。手動修正していない項目・キャストは
+      // 引き続きライブ計算の値（営業継続中なので増え続ける）がそのまま見える
+      const hasManualEdit = !actuallyReset && !!(savedLog && savedLog._manuallyEdited);
+      const summaryToShow = (actuallyReset && savedLog)
+        ? savedLog
+        : (hasManualEdit ? mergeManualEditsIntoLiveSummary(computeDailySummary(), savedLog) : computeDailySummary());
+      const built = buildSummaryTable(summaryToShow);
       headerHtml = built.headerHtml;
       tableBodyHtml = built.bodyHtml;
       titleSuffix = actuallyReset ? '（本日・リセット済み）' : '（本日・ライブ）';
@@ -8698,6 +8716,12 @@ function renderSummaryModalContent() {
           <div style="margin-bottom:10px;font-size:11px;color:var(--text-dim);display:flex;align-items:center;gap:8px;">
             <span>本日分は既にリセット済みのため、リセット直前の記録を表示しています。</span>
             <button onclick="clearTodaySavedLog()" style="background:none;border:1px solid var(--border);border-radius:4px;color:var(--accent);font-size:11px;padding:3px 8px;cursor:pointer;font-family:var(--font-main);white-space:nowrap;">ライブ表示に戻す</button>
+          </div>`;
+      } else if (hasManualEdit) {
+        extraHtml = `
+          <div style="margin-bottom:10px;font-size:11px;color:var(--text-dim);display:flex;align-items:center;gap:8px;">
+            <span>一部の項目は「日別」タブで手動修正した値を表示しています。</span>
+            <button onclick="clearTodaySavedLog()" style="background:none;border:1px solid var(--border);border-radius:4px;color:var(--accent);font-size:11px;padding:3px 8px;cursor:pointer;font-family:var(--font-main);white-space:nowrap;">修正前に戻す</button>
           </div>`;
       }
     } else if (_summaryTab === 'day') {
