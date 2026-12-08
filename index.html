@@ -7367,8 +7367,15 @@ function clearTodaySavedLog() {
   showToast('ライブ表示に戻しました');
 }
 
+// 戻り値は実際に自動計算値で保存したかどうか（false＝手動修正済みのためスキップした）
 function saveTodayToMonthlyLog(dateKey) {
   dateKey = dateKey || getTodayKey();
+  // 集計モーダルの「日別」タブで既に手動修正済み（_manuallyEdited）の場合は、ここで自動計算値に
+  // 上書きしてしまわないようスキップする。これが無いと、リセット前に集計を手直ししても、
+  // 本日分リセット時にこの関数が再度呼ばれて自動計算値で上書きされ、修正が消えてしまう
+  // （修正を破棄して自動計算に戻したい場合は、集計モーダルの「ライブ表示に戻す」を使う）
+  const existing = getSavedDailyLog(dateKey);
+  if (existing && existing._manuallyEdited) return false;
   const summary = computeDailySummary();
   try {
     const raw = localStorage.getItem('rj_monthlyLogs');
@@ -7377,6 +7384,7 @@ function saveTodayToMonthlyLog(dateKey) {
     localStorage.setItem('rj_monthlyLogs', JSON.stringify(logs));
   } catch(e) {}
   if (window.fbSaveMonthlyLog) window.fbSaveMonthlyLog(dateKey, summary);
+  return true;
 }
 
 // ===== お客様履歴（過去のお客様検索） =====
@@ -7437,8 +7445,9 @@ function saveTodayToCustomerHistory(dateKey) {
 // monthlyLogsだけを見ている場合、リセットを待たずにその日の最新の実績を反映させたい時に使う
 function saveCheckpointLog() {
   if (localStorage.getItem('rj_role') !== 'admin') { showToast('この操作は内勤のみ可能です'); return; }
-  saveTodayToMonthlyLog(getTodayKey());
-  showToast('現在の集計値を保存しました（営業データは消えていません）');
+  const saved = saveTodayToMonthlyLog(getTodayKey());
+  // 既に「日別」タブで手動修正済みの場合は、自動計算値での上書きをスキップしてその修正を守る
+  showToast(saved ? '現在の集計値を保存しました（営業データは消えていません）' : '手動修正済みのため、自動計算値では上書きしませんでした');
   renderSummaryModalContent();
 }
 
@@ -7457,6 +7466,9 @@ function saveEditedSummary(dateKey) {
     newSummary[field] = {};
     if (field === 'offCount') newSummary.paidOffCount = {}; // 「休/有休」はoffCount側にまとめて入れ直すため、内訳は一旦空にする
   });
+  // 手動で修正済みであることを記録しておく。これにより、本日分リセット時にsaveTodayToMonthlyLogが
+  // 自動計算値で上書きしてしまうのを防ぐ（saveTodayToMonthlyLog側でこのフラグをチェックしている）
+  newSummary._manuallyEdited = true;
   inputs.forEach(input => {
     const name = input.dataset.name;
     const field = input.dataset.field;
