@@ -50,6 +50,8 @@
   const staffPasswordsRef = ref(db, 'staffPasswords');
   // 店舗サイト（rj-menu）のスタッフ一覧に表示する「本日の出勤時間」。お客様情報は含めず {名前: "HH:MM"} だけを置く
   const publicReadyTimeRef = ref(db, 'publicReadyTime');
+  // 決まった出勤時間より早く出勤したキャストに内勤が付ける「出勤済み」印（{名前: 付けた時刻(ms)}）。当日分だけ有効
+  const staffEarlyArriveRef = ref(db, 'staffEarlyArrive');
 
   // 閲覧専用モード（開きっぱなしのPC等、受信だけして絶対に書き込みをしたくない端末向け）。
   // この端末のlocalStorageだけを見るローカル設定で、Firebaseへの書き込み関数は全てこれを確認してから実行する。
@@ -131,6 +133,12 @@
   window.fbSavePublicReadyTime = function(obj) {
     if (isViewOnlyMode()) return;
     set(publicReadyTimeRef, obj).catch(e => console.error('FB publicReadyTime save error:', e));
+  };
+
+  // 「出勤済み」印を1人分だけ付け外しする（ts=null で外す）
+  window.fbSaveStaffEarlyArriveFor = function(name, ts) {
+    if (isViewOnlyMode()) return;
+    set(ref(db, 'staffEarlyArrive/' + name), ts || null).catch(e => console.error('FB staffEarlyArrive save error:', e));
   };
 
   // 付け回し：今まさに誰がどの卓についているか（{幹部名: {tableKey, tanto, guestName, startedAt}}）を保存
@@ -698,6 +706,13 @@
       try { localStorage.setItem('rj_staffDayStatus', JSON.stringify(staffDayStatus)); } catch(e) {}
       if (window.renderStaffStatus) window.renderStaffStatus();
     }
+  });
+
+  // 「出勤済み」印（早めに出勤したキャスト）をリアルタイム受信。本日出勤のカウント・内訳表示を更新する
+  onValue(staffEarlyArriveRef, (snapshot) => {
+    window.staffEarlyArrive = snapshot.val() || {};
+    (window._readySyncFlags = window._readySyncFlags || {}).earlyArrive = true;
+    if (typeof refreshAttendanceViews === 'function') refreshAttendanceViews();
   });
 
   // 店舗サイト用の出勤時間（他端末が既に同じ内容を書いていれば、この端末からは書き込まないための比較用）
@@ -1430,6 +1445,41 @@ function publicReadyDayKey() {
   // 朝6時で営業日を切り替える（JST固定。端末のタイムゾーンに依存しない）
   return new Date(Date.now() + 9 * 3600000 - 6 * 3600000).toISOString().slice(0, 10);
 }
+// 営業日の始まり（朝6時・JST固定）の時刻(ms)
+function businessDayStartMs() {
+  const DAY = 86400000, JST = 9 * 3600000;
+  const nowJst = Date.now() + JST;
+  let start = Math.floor(nowJst / DAY) * DAY + 6 * 3600000;
+  if (start > nowJst) start -= DAY;
+  return start - JST;
+}
+// 内勤が「出勤済み」印を付けたか（今日の営業日に付けたものだけ有効。日をまたいだ古い印は自然に無効になる）
+function isEarlyArrivedToday(name) {
+  const ts = (window.staffEarlyArrive || {})[name];
+  return typeof ts === 'number' && ts >= businessDayStartMs();
+}
+// 本日出勤の人数・内訳モーダル・店舗サイト用時刻をまとめて最新化する
+function refreshAttendanceViews() {
+  if (typeof renderIdentityIndicator === 'function') renderIdentityIndicator();
+  if (typeof renderFloorStatus === 'function') renderFloorStatus();
+  if (typeof renderTsukeModalIfOpen === 'function') renderTsukeModalIfOpen();
+  const m = document.getElementById('attendanceBreakdownModal');
+  if (m && m.classList.contains('show') && m.dataset.mode) openAttendanceBreakdown(m.dataset.mode);
+  if (typeof publishPublicReadyTimes === 'function') publishPublicReadyTimes();
+}
+// 内訳モーダルの行タップで「出勤済み」印を付け外しする（内勤のみ）
+function toggleEarlyArrive(name) {
+  if (localStorage.getItem('rj_role') !== 'admin') return;
+  if (!staffList.includes(name)) return;
+  const on = !isEarlyArrivedToday(name);
+  const ts = on ? Date.now() : null;
+  window.staffEarlyArrive = Object.assign({}, window.staffEarlyArrive || {});
+  if (ts) window.staffEarlyArrive[name] = ts; else delete window.staffEarlyArrive[name];
+  if (window.fbSaveStaffEarlyArriveFor) window.fbSaveStaffEarlyArriveFor(name, ts);
+  refreshAttendanceViews();
+  showToast(on ? `${name}を出勤済みにしました` : `${name}の出勤済みを外しました`);
+}
+
 // computeStaffReadyThreshold からヘアメの段階だけを除いた版（店舗サイト用）
 function computePublicReadyThreshold(name) {
   if ((staffDayStatus[name] || {}).status === 'half_off') return { time: '22:30', label: '半休' };
@@ -1448,16 +1498,21 @@ function computePublicReadyThreshold(name) {
 }
 function computePublicReadyTimes() {
   const times = {};
+  const arrived = {}; // 出勤済み（内勤の印 or 接客中）：店舗サイトでは出勤時間を出さない
   (staffList || []).forEach(name => {
     const status = (staffDayStatus[name] || {}).status;
     if (status === 'off' || status === 'paid_off') return;
+    if (isEarlyArrivedToday(name) || guests.some(g => g.arrived && matchStaffName(g.tanto) === name)) {
+      arrived[name] = true;
+      return;
+    }
     const th = computePublicReadyThreshold(name);
     const t = th && parseTimeText(th.time);
     if (!t) return;
     const h = t.hour >= 24 ? t.hour - 24 : t.hour; // 25:00 → 01:00
     times[name] = `${String(h).padStart(2, '0')}:${String(t.minute).padStart(2, '0')}`;
   });
-  return times;
+  return { times, arrived };
 }
 function sortedJson(obj) {
   return JSON.stringify(Object.keys(obj || {}).sort().map(k => [k, obj[k]]));
@@ -1465,18 +1520,18 @@ function sortedJson(obj) {
 function publishPublicReadyTimes() {
   try {
     const f = window._readySyncFlags || {};
-    if (!(f.guests && f.shift && f.dohan && f.hair && f.dayStatus && f.publicReady && window._staffListFbSynced)) return;
+    if (!(f.guests && f.shift && f.dohan && f.hair && f.dayStatus && f.publicReady && f.earlyArrive && window._staffListFbSynced)) return;
     if (!window.fbSavePublicReadyTime) return;
     const day = publicReadyDayKey();
-    const times = computePublicReadyTimes();
+    const { times, arrived } = computePublicReadyTimes();
     const remote = window._publicReadyTimeRemote;
-    if (remote && remote.day === day && sortedJson(remote.times) === sortedJson(times)) return;
+    if (remote && remote.day === day && sortedJson(remote.times) === sortedJson(times) && sortedJson(remote.arrived) === sortedJson(arrived)) return;
     // 自分が直前に送った内容がまだ跳ね返ってきていないだけなら、連続で送らない
-    const sig = day + sortedJson(times);
+    const sig = day + sortedJson(times) + sortedJson(arrived);
     if (window._lastPublicReadySig === sig && Date.now() - (window._lastPublicReadyAt || 0) < 60000) return;
     window._lastPublicReadySig = sig;
     window._lastPublicReadyAt = Date.now();
-    window.fbSavePublicReadyTime({ day, updatedAt: Date.now(), times });
+    window.fbSavePublicReadyTime({ day, updatedAt: Date.now(), times, arrived });
   } catch (e) {
     console.error('publicReadyTime publish error:', e);
   }
@@ -8183,14 +8238,16 @@ function computeAttendanceDetail(mode) {
     // 待たずに即座に出勤扱いにする。すでに接客しているのに予定時刻前だからと「未」扱いになるのは
     // おかしいため、予定時刻による判定より優先する
     const alreadyWithGuest = !isOff && guests.some(g => g.arrived && matchStaffName(g.tanto) === name);
+    // 内勤が「出勤済み」印を付けた人（決まった出勤時間より早く来た人）は、予定時刻前でも出勤扱い
+    const earlyArrived = !isOff && isEarlyArrivedToday(name);
     let counted = false;
-    if (!isOff && alreadyWithGuest) {
+    if (!isOff && (alreadyWithGuest || earlyArrived)) {
       counted = true;
     } else if (!isOff && threshold) {
       const t = parseTimeText(threshold.time);
       counted = !!(t && nowShift >= toShiftMinutes(t.hour, t.minute));
     }
-    return { name, status, isOff, threshold, counted, alreadyWithGuest };
+    return { name, status, isOff, threshold, counted, alreadyWithGuest, earlyArrived };
   });
 }
 
@@ -8204,20 +8261,30 @@ function openAttendanceBreakdown(mode) {
     modal.id = 'attendanceBreakdownModal';
     document.body.appendChild(modal);
   }
+  // 行タップで再描画した時にスクロール位置が先頭へ戻らないよう、同じ内訳の再描画なら位置を引き継ぐ
+  const prevBody = modal.classList.contains('show') && modal.dataset.mode === mode ? modal.querySelector('.modal-body') : null;
+  const prevScroll = prevBody ? prevBody.scrollTop : 0;
+  modal.dataset.mode = mode;
   const detail = computeAttendanceDetail(mode);
   const statusLabels = { off: 'お休み', paid_off: '有休' };
+  // 内勤は行タップで「出勤済み」印を付け外しできる（決まった出勤時間より早く来た人用。店舗サイトの出勤時間表示も消える）
+  const canToggle = localStorage.getItem('rj_role') === 'admin';
+  const attr = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   const rows = detail.map(d => {
     const reasonHtml = d.isOff
       ? `<span style="color:#e74c3c;">${statusLabels[d.status] || '休み'}（対象外）</span>`
       : (d.alreadyWithGuest
         ? `<span style="color:#2ecc71;">接客中</span>`
+        : d.earlyArrived
+        ? `<span style="color:#2ecc71;">出勤済み（手動）</span>`
         : (d.threshold
           ? `<span style="color:var(--text-dim);">${d.threshold.label} ${d.threshold.time}〜</span>`
           : `<span style="color:var(--text-dim);">設定なし</span>`));
     const markHtml = d.isOff
       ? ''
       : (d.counted ? `<span style="color:#2ecc71;font-weight:700;">✓出勤</span>` : `<span style="color:var(--text-dim);">未</span>`);
-    return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border);font-size:12.5px;">
+    const tappable = canToggle && !d.isOff;
+    return `<div ${tappable ? `data-name="${attr(d.name)}" onclick="toggleEarlyArrive(this.dataset.name)"` : ''} style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border);font-size:12.5px;${tappable ? 'cursor:pointer;' : ''}">
       <span style="color:var(--text);min-width:56px;flex-shrink:0;">${d.name}</span>
       <span style="flex:1;text-align:left;">${reasonHtml}</span>
       <span style="flex-shrink:0;min-width:48px;text-align:right;">${markHtml}</span>
@@ -8231,10 +8298,12 @@ function openAttendanceBreakdown(mode) {
         <button onclick="document.getElementById('attendanceBreakdownModal').classList.remove('show')" style="background:none;border:none;color:var(--text-dim);font-size:18px;cursor:pointer;">✕</button>
       </div>
       <div class="modal-body" style="overflow-y:auto;overscroll-behavior:contain;">
+        ${canToggle ? '<p style="font-size:11px;color:var(--text-dim);margin:0 0 6px;line-height:1.5;">決まった出勤時間より早く来た人は、行をタップすると「出勤済み」になります（もう一度タップで解除）。</p>' : ''}
         ${rows || '<p style="color:var(--text-dim);text-align:center;">スタッフが未登録です</p>'}
       </div>
     </div>`;
   modal.classList.add('show');
+  if (prevScroll) { const body = modal.querySelector('.modal-body'); if (body) body.scrollTop = prevScroll; }
 }
 
 // ヘルプ欄などの自由入力テキストから、含まれるスタッフ名を貪欲マッチで抽出する
