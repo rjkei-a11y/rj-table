@@ -48,6 +48,8 @@
   const tempAdminAccessRef = ref(db, 'tempAdminAccess');
   const mainPasswordsRef = ref(db, 'mainPasswords');
   const staffPasswordsRef = ref(db, 'staffPasswords');
+  // 店舗サイト（rj-menu）のスタッフ一覧に表示する「本日の出勤時間」。お客様情報は含めず {名前: "HH:MM"} だけを置く
+  const publicReadyTimeRef = ref(db, 'publicReadyTime');
 
   // 閲覧専用モード（開きっぱなしのPC等、受信だけして絶対に書き込みをしたくない端末向け）。
   // この端末のlocalStorageだけを見るローカル設定で、Firebaseへの書き込み関数は全てこれを確認してから実行する。
@@ -123,6 +125,12 @@
     if (isViewOnlyMode()) return;
     const hasData = obj && Object.keys(obj).length > 0;
     set(staffHairMakeRef, hasData ? obj : null).catch(e => console.error('FB staffHairMakeStart save error:', e));
+  };
+
+  // 店舗サイト用の「本日の出勤時間」を保存（同伴・ヘアメ・半休を反映済みの時刻のみ。お客様情報は含めない）
+  window.fbSavePublicReadyTime = function(obj) {
+    if (isViewOnlyMode()) return;
+    set(publicReadyTimeRef, obj).catch(e => console.error('FB publicReadyTime save error:', e));
   };
 
   // 付け回し：今まさに誰がどの卓についているか（{幹部名: {tableKey, tanto, guestName, startedAt}}）を保存
@@ -353,6 +361,7 @@
     const data = snapshot.val();
     let receivedGuests = data === null ? [] : Object.values(data).filter(g => g && (g.name || g.tanto || g.tableNum));
     window._fbGuests = receivedGuests;
+    (window._readySyncFlags = window._readySyncFlags || {}).guests = true;
     // Firebaseから受信した最新データを、必ずlocalStorage（次回リロード時の初期表示に使われるキャッシュ）
     // にも書き戻しておく。これを怠ると、リロード直後にlocalStorageの古いキャッシュが一瞬復元され、
     // その隙にユーザーが操作すると、古いデータをサーバーへ書き戻してしまう事故につながるため
@@ -453,12 +462,14 @@
   // Firebaseから各スタッフの出勤時間・同伴時間をリアルタイム受信
   onValue(staffShiftStartRef, (snapshot) => {
     window.staffShiftStart = snapshot.val() || {};
+    (window._readySyncFlags = window._readySyncFlags || {}).shift = true;
     try { localStorage.setItem('tableManager_staffShiftStart', JSON.stringify(window.staffShiftStart)); } catch(e) {}
     if (typeof renderIdentityIndicator === 'function') renderIdentityIndicator();
     if (typeof renderTsukeModalIfOpen === 'function') renderTsukeModalIfOpen();
   });
   onValue(staffDohanTimeRef, (snapshot) => {
     window.staffDohanTime = snapshot.val() || {};
+    (window._readySyncFlags = window._readySyncFlags || {}).dohan = true;
     try { localStorage.setItem('tableManager_staffDohanTime', JSON.stringify(window.staffDohanTime)); } catch(e) {}
     if (typeof renderIdentityIndicator === 'function') renderIdentityIndicator();
     if (typeof renderTsukeModalIfOpen === 'function') renderTsukeModalIfOpen();
@@ -466,6 +477,7 @@
   // Firebaseから本日のヘアメ開始時刻をリアルタイム受信（付け回しモーダルが開いていれば候補バッジも即時更新）
   onValue(staffHairMakeRef, (snapshot) => {
     window.staffHairMakeStart = snapshot.val() || {};
+    (window._readySyncFlags = window._readySyncFlags || {}).hair = true;
     try { localStorage.setItem('tableManager_staffHairMakeStart', JSON.stringify(window.staffHairMakeStart)); } catch(e) {}
     if (typeof renderTsukeModalIfOpen === 'function') renderTsukeModalIfOpen();
   });
@@ -680,11 +692,18 @@
     const data = snapshot.val();
     const statusObj = (data && typeof data === 'object') ? data : {};
     window._fbDayStatus = statusObj;
+    (window._readySyncFlags = window._readySyncFlags || {}).dayStatus = true;
     if (typeof staffDayStatus !== 'undefined') {
       staffDayStatus = statusObj;
       try { localStorage.setItem('rj_staffDayStatus', JSON.stringify(staffDayStatus)); } catch(e) {}
       if (window.renderStaffStatus) window.renderStaffStatus();
     }
+  });
+
+  // 店舗サイト用の出勤時間（他端末が既に同じ内容を書いていれば、この端末からは書き込まないための比較用）
+  onValue(publicReadyTimeRef, (snapshot) => {
+    window._publicReadyTimeRemote = snapshot.val() || null;
+    (window._readySyncFlags = window._readySyncFlags || {}).publicReady = true;
   });
 
   // Firebaseから月次集計ログをリアルタイム受信（過去分含む全件）
@@ -1400,6 +1419,53 @@ document.addEventListener('DOMContentLoaded', () => {
     if (typeof renderTsukeModalIfOpen === 'function') renderTsukeModalIfOpen();
   }, 60000);
 });
+
+// ===== 店舗サイト（rj-menu）連携：本日の出勤時間の公開 =====
+// 「本日出勤の内訳」と同じ判定（computeStaffReadyThreshold：半休 > 同伴来店済み > 同伴予定 > ヘアメ > 出勤時間）で
+// 各キャストの時刻を求め、{名前: "HH:MM"} だけを publicReadyTime に保存する。
+// 店舗サイトは同伴かどうかを表示せず、あくまで出勤時間として見せる（ラベル・お客様情報は保存しない）。
+// 複数端末で同じ内容を何度も書かないよう、Firebase上の内容と同じなら書き込まない
+function publicReadyDayKey() {
+  // 朝6時で営業日を切り替える（JST固定。端末のタイムゾーンに依存しない）
+  return new Date(Date.now() + 9 * 3600000 - 6 * 3600000).toISOString().slice(0, 10);
+}
+function computePublicReadyTimes() {
+  const times = {};
+  (staffList || []).forEach(name => {
+    const status = (staffDayStatus[name] || {}).status;
+    if (status === 'off' || status === 'paid_off') return;
+    const th = computeStaffReadyThreshold(name);
+    const t = th && parseTimeText(th.time);
+    if (!t) return;
+    const h = t.hour >= 24 ? t.hour - 24 : t.hour; // 25:00 → 01:00
+    times[name] = `${String(h).padStart(2, '0')}:${String(t.minute).padStart(2, '0')}`;
+  });
+  return times;
+}
+function sortedJson(obj) {
+  return JSON.stringify(Object.keys(obj || {}).sort().map(k => [k, obj[k]]));
+}
+function publishPublicReadyTimes() {
+  try {
+    const f = window._readySyncFlags || {};
+    if (!(f.guests && f.shift && f.dohan && f.hair && f.dayStatus && f.publicReady && window._staffListFbSynced)) return;
+    if (!window.fbSavePublicReadyTime || typeof computeStaffReadyThreshold !== 'function') return;
+    const day = publicReadyDayKey();
+    const times = computePublicReadyTimes();
+    const remote = window._publicReadyTimeRemote;
+    if (remote && remote.day === day && sortedJson(remote.times) === sortedJson(times)) return;
+    // 自分が直前に送った内容がまだ跳ね返ってきていないだけなら、連続で送らない
+    const sig = day + sortedJson(times);
+    if (window._lastPublicReadySig === sig && Date.now() - (window._lastPublicReadyAt || 0) < 60000) return;
+    window._lastPublicReadySig = sig;
+    window._lastPublicReadyAt = Date.now();
+    window.fbSavePublicReadyTime({ day, updatedAt: Date.now(), times });
+  } catch (e) {
+    console.error('publicReadyTime publish error:', e);
+  }
+}
+setInterval(publishPublicReadyTimes, 15000);
+setTimeout(publishPublicReadyTimes, 5000);
 
 function updateDate() {
   const now = new Date();
