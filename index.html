@@ -1421,20 +1421,37 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // ===== 店舗サイト（rj-menu）連携：本日の出勤時間の公開 =====
-// 「本日出勤の内訳」と同じ判定（computeStaffReadyThreshold：半休 > 同伴来店済み > 同伴予定 > ヘアメ > 出勤時間）で
+// 「本日出勤の内訳」と同じ判定から、ヘアメだけを除いたもの（半休 > 同伴来店済み > 同伴予定 > 出勤時間）で
 // 各キャストの時刻を求め、{名前: "HH:MM"} だけを publicReadyTime に保存する。
+// ヘアメ終了時刻は前後しやすいため、お客様向けの店舗サイトには使わない。
 // 店舗サイトは同伴かどうかを表示せず、あくまで出勤時間として見せる（ラベル・お客様情報は保存しない）。
 // 複数端末で同じ内容を何度も書かないよう、Firebase上の内容と同じなら書き込まない
 function publicReadyDayKey() {
   // 朝6時で営業日を切り替える（JST固定。端末のタイムゾーンに依存しない）
   return new Date(Date.now() + 9 * 3600000 - 6 * 3600000).toISOString().slice(0, 10);
 }
+// computeStaffReadyThreshold からヘアメの段階だけを除いた版（店舗サイト用）
+function computePublicReadyThreshold(name) {
+  if ((staffDayStatus[name] || {}).status === 'half_off') return { time: '22:30', label: '半休' };
+  const arrivedDohanTime = computeArrivedDohanTimeToday(name);
+  if (arrivedDohanTime) return { time: arrivedDohanTime, label: '同伴' };
+  const shiftStart = (window.staffShiftStart || {})[name];
+  const registeredDohanTime = (window.staffDohanTime || {})[name];
+  const unarrivedDohanInfo = findUnarrivedDohanInfo(name);
+  if (unarrivedDohanInfo) {
+    const dohanTime = unarrivedDohanInfo.parsed
+      ? `${String(unarrivedDohanInfo.parsed.hour).padStart(2, '0')}:${String(unarrivedDohanInfo.parsed.minute).padStart(2, '0')}`
+      : (registeredDohanTime || shiftStart);
+    if (dohanTime) return { time: dohanTime, label: '同伴' };
+  }
+  return shiftStart ? { time: shiftStart, label: '出勤' } : null;
+}
 function computePublicReadyTimes() {
   const times = {};
   (staffList || []).forEach(name => {
     const status = (staffDayStatus[name] || {}).status;
     if (status === 'off' || status === 'paid_off') return;
-    const th = computeStaffReadyThreshold(name);
+    const th = computePublicReadyThreshold(name);
     const t = th && parseTimeText(th.time);
     if (!t) return;
     const h = t.hour >= 24 ? t.hour - 24 : t.hour; // 25:00 → 01:00
@@ -1449,7 +1466,7 @@ function publishPublicReadyTimes() {
   try {
     const f = window._readySyncFlags || {};
     if (!(f.guests && f.shift && f.dohan && f.hair && f.dayStatus && f.publicReady && window._staffListFbSynced)) return;
-    if (!window.fbSavePublicReadyTime || typeof computeStaffReadyThreshold !== 'function') return;
+    if (!window.fbSavePublicReadyTime) return;
     const day = publicReadyDayKey();
     const times = computePublicReadyTimes();
     const remote = window._publicReadyTimeRemote;
