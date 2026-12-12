@@ -5421,7 +5421,7 @@ function syncNominaoshiToTable(g, r) {
   } else {
     const newGuest = {
       id: nextId++,
-      rowNum: '999', // 仮番号、repackRowNumsで整理
+      rowNum: String(findNextAvailableRowNum()),
       tableNum: g.tableNum || '',
       originalTableNum: g.tableNum || '', // 飲直転換時の卓番（後で卓移動しても、ここは変えない）
       tanto: r.okuri || '',
@@ -6378,6 +6378,15 @@ function repackRowNums() {
   // 空行（データが無い行）だけを取り除く。No.（rowNum）自体は、行を削除してもズレないよう
   // ここでは振り直さない（ゴミ箱からの復元時に「元のNo.に戻す」が成立するようにするための仕様）
   guests = guests.filter(g => g.name || g.tanto || g.tableNum);
+}
+
+// 空いている最小のNo.（まだ誰も使っていない番号）を1つ返す。新規にNo.を割り振る箇所で共通して使う
+// （No.がもう自動で詰め直されないため、新規作成時に必ず「今空いている番号」を直接計算する必要がある）
+function findNextAvailableRowNum() {
+  const occupied = new Set(guests.map(g => Number(g.rowNum)));
+  let n = 1;
+  while (occupied.has(n)) n++;
+  return n;
 }
 
 function toggleBottle(id) {
@@ -9939,9 +9948,7 @@ function restoreGuestFromTrash(index) {
   // 元のNo.がまだ空いていればそのまま使い、既に別のゲストに使われていたら空いている最小の番号に差し替える
   const occupiedNums = new Set(guests.map(x => Number(x.rowNum)));
   if (!g.rowNum || occupiedNums.has(Number(g.rowNum))) {
-    let n = 1;
-    while (occupiedNums.has(n)) n++;
-    g.rowNum = String(n);
+    g.rowNum = String(findNextAvailableRowNum());
   }
   // idは原則そのまま復元する（付け回しの着席中タイマー・対応済み記録がこのidで紐付いているため）。
   // 万一すでに同じidのゲストが存在する場合だけ、新しいidを振り直す（通常は起こらない保険）
