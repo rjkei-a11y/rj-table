@@ -141,6 +141,11 @@
     if (isViewOnlyMode()) return;
     set(ref(db, 'staffEarlyArrive/' + name), ts || null).catch(e => console.error('FB staffEarlyArrive save error:', e));
   };
+  // 本日分リセット用：「出勤済み」印を全部空にする（翌営業日の朝6時を待たずに消す）
+  window.fbClearStaffEarlyArrive = function() {
+    if (isViewOnlyMode()) return;
+    set(staffEarlyArriveRef, null).catch(e => console.error('FB staffEarlyArrive clear error:', e));
+  };
 
   // 出勤時間シートの値が実態と合わない日（アルバイトが予定より遅く来る等）に、内勤がその人だけ
   // 個別に上書きする「出勤時間未定／おおよその出勤時間」。1名分だけをピンポイントで更新・解除する
@@ -7450,6 +7455,11 @@ function doResetReports(dateKey) {
   window.staffShiftOverride = {};
   try { localStorage.setItem('tableManager_staffShiftOverride', JSON.stringify(window.staffShiftOverride)); } catch(e) {}
   if (window.fbClearStaffShiftOverride) window.fbClearStaffShiftOverride();
+  // 「出勤済み」印（早出）も、本来は翌営業日の朝6時まで有効だが、本日分リセットの時点で
+  // 当日の営業は終わったとみなし、翌朝6時を待たずにここでクリアする
+  window.staffEarlyArrive = {};
+  if (window.fbClearStaffEarlyArrive) window.fbClearStaffEarlyArrive();
+  if (typeof refreshAttendanceViews === 'function') refreshAttendanceViews();
 
   renderTables();
   renderStaffStatus();
