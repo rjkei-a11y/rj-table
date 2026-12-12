@@ -422,6 +422,7 @@
       // 初回以降もリアルタイム反映
       guests = window._fbGuests;
       nextId = guests.reduce((m,g) => Math.max(m, (g.id||0)+1), 1);
+      if (typeof repairLegacyPlaceholder999RowNums === 'function') repairLegacyPlaceholder999RowNums();
       if (!changed) return;
       if (window.renderTablesPreservingScroll) window.renderTablesPreservingScroll();
       else if (window.renderTables) window.renderTables();
@@ -6387,6 +6388,23 @@ function findNextAvailableRowNum() {
   let n = 1;
   while (occupied.has(n)) n++;
   return n;
+}
+
+// 2026年12月、No.自動詰め直し廃止に伴って発覚した不具合の後始末：飲直転換時に仮で入れていた
+// No."999"が、以前は直後の自動詰め直しで実際の番号に直っていたが、詰め直し自体を廃止したことで
+// そのまま残ってしまうようになっていた（原因は修正済み）。既にできてしまった999の行だけ、
+// Firebaseからゲスト一覧を受信するたびに自動で見つけて空いている番号に直す（内勤の端末でのみ実行）。
+// 直すべき行が無ければ何もしない無害な処理なので、修復が完了した後はこの関数ごと削除してよい
+function repairLegacyPlaceholder999RowNums() {
+  if (localStorage.getItem('rj_role') !== 'admin') return;
+  const broken = guests.filter(g => g.rowNum === '999');
+  if (!broken.length) return;
+  broken.forEach(g => { g.rowNum = String(findNextAvailableRowNum()); });
+  saveToStorage();
+  renderTables();
+  renderStaffStatus();
+  renderFloorStatus();
+  showToast(`No.が999のままだった${broken.length}件を自動修復しました`);
 }
 
 function toggleBottle(id) {
