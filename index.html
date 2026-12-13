@@ -5,6 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=overlays-content">
 <title>卓管理</title>
 <link rel="stylesheet" href="style.css?v=4">
+<style>
+/* 付け回し一覧の誤タップ対策（2026/12/13 A+C案）
+   A: タブレット幅（768px以上）では一覧の横幅を抑えて中央寄せにする。スマホ幅はここでは何も変えない */
+@media (min-width: 768px) {
+  .tsuke-candidate-wrap { max-width: 600px; margin-left: auto; margin-right: auto; }
+}
+/* C: 指で触れている間だけ、その行の背景色が一瞬変わるようにする（押した行がどれか分かりやすくする）。
+   iOSのSafariはdiv等の:activeを素のままでは発火しないことがあるため、ontouchstart/endでクラスを
+   直接付け外しする方式にしている */
+.tsuke-row-active { background-color: rgba(255,255,255,0.14) !important; }
+</style>
 <!-- Firebase SDK（有効） -->
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
@@ -4145,7 +4156,12 @@ function buildTsukeCandidateListHtml(guestId, guest, isFirstGroup, opts) {
   const groupOrder = (r) => r.isOnThisTable ? 0 : (r.isDone ? 2 : 1);
   const sortedRows = rows.slice().sort((a, b) => groupOrder(a) - groupOrder(b));
 
-  const rowsHtml = sortedRows.map(r => {
+  // タップ中の行に付ける共通の属性（押した行の背景が一瞬変わる。誤タップ対策C案）
+  const tapFeedbackAttrs = `ontouchstart="this.classList.add('tsuke-row-active')" ontouchend="this.classList.remove('tsuke-row-active')" ontouchcancel="this.classList.remove('tsuke-row-active')"`;
+  const rowsHtml = sortedRows.map((r, i) => {
+    // 1行おきの薄い背景色（誤タップ対策C案：行の区切りを分かりやすくする）。
+    // 既に状態色が付いている行（今ついている人など）はそちらを優先し、ここでは上書きしない
+    const zebraBg = i % 2 === 1 ? 'rgba(255,255,255,0.025)' : 'transparent';
     const name = r.name;
     const isHelpRequested = helpNames.includes(name);
     const photoSeat = photoSeatInfo[name];
@@ -4174,7 +4190,7 @@ function buildTsukeCandidateListHtml(guestId, guest, isFirstGroup, opts) {
       const actionsHtml = `<span style="opacity:0.5;background:transparent;border:1px solid #444;border-radius:99px;color:#555;font-size:10.5px;font-weight:700;padding:4px 12px;min-width:46px;text-align:center;display:inline-block;">着</span>${releaseBtn}`;
       const revealOnclick = `toggleTsukeBusyReveal('${guestId}','${name.replace(/'/g,"\\'")}')`;
       if (compact) {
-        return `<div onclick="${revealOnclick}" style="padding:6px 6px 6px 9px;border-bottom:1px dashed var(--border);border-radius:6px;cursor:pointer;">
+        return `<div class="tsuke-row" ${tapFeedbackAttrs} onclick="${revealOnclick}" style="padding:6px 6px 6px 9px;border-bottom:1px dashed var(--border);border-radius:6px;cursor:pointer;background:${zebraBg};">
           <div style="display:flex;align-items:center;gap:8px;">
             <div style="width:3px;align-self:stretch;min-height:14px;border-radius:2px;flex-shrink:0;background:#3a3a3a;"></div>
             <span style="font-size:12px;color:#666;font-weight:400;">${name}${seatBadge}${halfOffBadge}</span>
@@ -4183,7 +4199,7 @@ function buildTsukeCandidateListHtml(guestId, guest, isFirstGroup, opts) {
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:3px;padding-left:11px;">${countPill}${actionsHtml}</div>
         </div>`;
       }
-      return `<div onclick="${revealOnclick}" style="display:flex;align-items:center;gap:10px;padding:6px 6px 6px 10px;border-bottom:1px dashed var(--border);border-radius:6px;cursor:pointer;">
+      return `<div class="tsuke-row" ${tapFeedbackAttrs} onclick="${revealOnclick}" style="display:flex;align-items:center;gap:10px;padding:6px 6px 6px 10px;border-bottom:1px dashed var(--border);border-radius:6px;cursor:pointer;background:${zebraBg};">
         <div style="width:3px;align-self:stretch;border-radius:2px;flex-shrink:0;background:#3a3a3a;"></div>
         <div style="flex:1;min-width:0;">
           <span style="font-size:13.5px;color:#666;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;">${name}${busyLabel}${seatBadge}${halfOffBadge}</span>
@@ -4259,7 +4275,7 @@ function buildTsukeCandidateListHtml(guestId, guest, isFirstGroup, opts) {
       // 「キャンセル」ボタンも出す。名前をタップしても外せるが、カードは1行の情報量が多く
       // タップ対象として気付きにくいため、明示的なボタンでも外せるようにする
       const cancelPickBtn = isNextPick ? `<button onclick="event.stopPropagation();toggleTsukeNextPick('${guestId}','${name.replace(/'/g,"\\'")}')" style="flex-shrink:0;background:transparent;border:1px solid var(--accent);border-radius:99px;color:var(--accent);font-size:9px;font-weight:700;padding:1px 7px;margin-left:4px;cursor:pointer;font-family:var(--font-main);">キャンセル</button>` : '';
-      return `<div style="padding:6px 6px 6px 9px;border-bottom:1px dashed var(--border);opacity:${r.isDone ? 0.42 : 1};background:${r.isOnThisTable ? 'rgba(201,168,76,0.08)' : 'transparent'};border-radius:6px;">
+      return `<div class="tsuke-row" ${tapFeedbackAttrs} style="padding:6px 6px 6px 9px;border-bottom:1px dashed var(--border);opacity:${r.isDone ? 0.42 : 1};background:${r.isOnThisTable ? 'rgba(201,168,76,0.08)' : zebraBg};border-radius:6px;">
         <div ${holdAttrs} style="display:flex;align-items:center;gap:8px;">
           <div style="width:3px;align-self:stretch;min-height:14px;border-radius:2px;flex-shrink:0;background:${barColor};"></div>
           <span onclick="event.stopPropagation();toggleTsukeNextPick('${guestId}','${name.replace(/'/g,"\\'")}')" style="flex:1;min-width:0;font-size:12px;color:${nameColor};font-weight:${r.isOnThisTable ? '700' : '400'};cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${nameInnerHtml}</span>
@@ -4269,7 +4285,7 @@ function buildTsukeCandidateListHtml(guestId, guest, isFirstGroup, opts) {
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:3px;padding-left:11px;">${countPill}${actionsHtml}</div>
       </div>`;
     }
-    return `<div style="display:flex;align-items:center;gap:10px;padding:6px 6px 6px 10px;border-bottom:1px dashed var(--border);opacity:${r.isDone ? 0.42 : 1};background:${r.isOnThisTable ? 'rgba(201,168,76,0.08)' : 'transparent'};border-radius:6px;">
+    return `<div class="tsuke-row" ${tapFeedbackAttrs} style="display:flex;align-items:center;gap:10px;padding:6px 6px 6px 10px;border-bottom:1px dashed var(--border);opacity:${r.isDone ? 0.42 : 1};background:${r.isOnThisTable ? 'rgba(201,168,76,0.08)' : zebraBg};border-radius:6px;">
       <div style="width:3px;align-self:stretch;border-radius:2px;flex-shrink:0;background:${barColor};"></div>
       <div ${holdAttrs} style="flex:1;min-width:0;">
         <span onclick="event.stopPropagation();toggleTsukeNextPick('${guestId}','${name.replace(/'/g,"\\'")}')" style="font-size:13.5px;color:${nameColor};font-weight:${r.isOnThisTable ? '700' : '400'};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;cursor:pointer;">${nameInnerHtml}</span>
@@ -4476,7 +4492,7 @@ function openTsukeTablePopup(guestId) {
         ${otherFirstTablesHtml}
       </div>
       <div id="tsukeTablePopupScroll" style="flex:1;overflow-y:auto;overscroll-behavior:contain;padding:10px 14px 28px;">
-        ${bodyHtml}
+        <div class="tsuke-candidate-wrap">${bodyHtml}</div>
       </div>
     </div>`;
     overlay.style.display = 'flex';
