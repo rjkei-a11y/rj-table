@@ -2677,7 +2677,10 @@ function importTextParsed(parsed) {
     return;
   }
   const usedRows = new Set(guests.map(g => Number(g.rowNum)).filter(Boolean));
-  let rc = 1;
+  // No.は削除しても詰め直されず、途中に空きができたままになるため、新規の予定報告は
+  // その空いている若い番号へ割り込ませず、必ず現在の最大No.の次から割り振る
+  // （最後に報告したはずなのに途中の空き番号に入ってしまい、報告順がおかしく見える不具合の修正）
+  let rc = (usedRows.size ? Math.max(...usedRows) : 0) + 1;
   let skipped = 0;
   const addedIds = []; // 保存に失敗した場合、今回追加した分だけを差し戻すために記録しておく
   parsed.forEach(g => {
@@ -5444,7 +5447,7 @@ function syncNominaoshiToTable(g, r) {
   } else {
     const newGuest = {
       id: nextId++,
-      rowNum: String(findNextAvailableRowNum()),
+      rowNum: String(findAppendRowNum()),
       tableNum: g.tableNum || '',
       originalTableNum: g.tableNum || '', // 飲直転換時の卓番（後で卓移動しても、ここは変えない）
       tanto: r.okuri || '',
@@ -6403,13 +6406,24 @@ function repackRowNums() {
   guests = guests.filter(g => g.name || g.tanto || g.tableNum);
 }
 
-// 空いている最小のNo.（まだ誰も使っていない番号）を1つ返す。新規にNo.を割り振る箇所で共通して使う
-// （No.がもう自動で詰め直されないため、新規作成時に必ず「今空いている番号」を直接計算する必要がある）
+// 空いている最小のNo.（まだ誰も使っていない番号）を1つ返す。ゴミ箱からの復元や999修復など、
+// 「とにかく空いている枠に収める」用途で使う（これらは新規の報告順を表すものではないため、
+// 途中の空き番号に収まっても見た目がおかしくならない）
 function findNextAvailableRowNum() {
   const occupied = new Set(guests.map(g => Number(g.rowNum)));
   let n = 1;
   while (occupied.has(n)) n++;
   return n;
+}
+
+// 新規の予定報告・飲直転換など「今まさに新しく追加される」用途で使う、次に使うべきNo.を1つ返す。
+// No.がもう自動で詰め直されないため、途中に空き番号があっても割り込ませず、必ず現在の
+// 最大No.の次を返す（空いている若い番号に割り込むと、後から追加したのに手前に
+// 表示されてしまい、報告・追加した順番がおかしく見えるため）
+function findAppendRowNum() {
+  const occupied = guests.map(g => Number(g.rowNum)).filter(n => Number.isFinite(n));
+  const max = occupied.length ? Math.max(...occupied) : 0;
+  return max + 1;
 }
 
 // 2026年12月、No.自動詰め直し廃止に伴って発覚した不具合の後始末：飲直転換時に仮で入れていた
