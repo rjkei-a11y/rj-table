@@ -1522,6 +1522,12 @@ function computePublicReadyThreshold(name) {
   if ((staffDayStatus[name] || {}).status === 'half_off') return { time: '22:30', label: '半休' };
   const arrivedDohanTime = computeArrivedDohanTimeToday(name);
   if (arrivedDohanTime) return { time: arrivedDohanTime, label: '同伴' };
+  // 出勤時間の個別上書きは、同伴の文言解析・出勤時間シートより優先する（computeStaffReadyThresholdと同じ考え方）
+  const shiftOverride = (window.staffShiftOverride || {})[name];
+  if (shiftOverride) {
+    if (shiftOverride.mode === 'undetermined') return null;
+    if (shiftOverride.mode === 'approx' && shiftOverride.time) return { time: shiftOverride.time, label: '出勤' };
+  }
   const shiftStart = getEffectiveShiftStart(name);
   const registeredDohanTime = (window.staffDohanTime || {})[name];
   const unarrivedDohanInfo = findUnarrivedDohanInfo(name);
@@ -8294,6 +8300,15 @@ function computeStaffReadyThreshold(name) {
   if (arrivedDohanTime) {
     return { time: arrivedDohanTime, label: '同伴' };
   }
+  // 内勤が出勤時間を個別に上書きしていれば、同伴の文言解析・ヘアメ表・出勤時間シートのどれよりも
+  // 優先してそちらを使う（内勤の明示的な指定は、自動判定より信用できるため）。
+  // ただし「既に実際に来店済みの同伴」（上のarrivedDohanTime）はこれから出勤する予測の話ではなく
+  // 確定した事実なので、上書きより先に判定済み＝ここでは上書きされない
+  const shiftOverride = (window.staffShiftOverride || {})[name];
+  if (shiftOverride) {
+    if (shiftOverride.mode === 'undetermined') return { time: null, label: '出勤未定' };
+    if (shiftOverride.mode === 'approx' && shiftOverride.time) return { time: shiftOverride.time, label: '出勤(目安)' };
+  }
   // 同伴（未来店）はキャスト・内勤がその都度入力する最新の実態報告で、ヘアメ表より後に
   // 入ってくることが多いため、ヘアメ表より先にチェックする（ヘアメ表が古いまま残っていても、
   // 同伴の報告があればそちらを優先して反映する）
@@ -8310,11 +8325,9 @@ function computeStaffReadyThreshold(name) {
   }
   const hairMakeThreshold = computeHairMakeReadyThreshold(name);
   if (hairMakeThreshold) return hairMakeThreshold;
-  if (shiftStart) return { time: shiftStart, label: isApproxShiftOverride(name) ? '出勤(目安)' : '出勤' };
-  // シートにも上書きにも時刻が無い場合：内勤が「出勤時間未定」と明示的に設定していれば、
-  // 設定なし（判定材料が何も無い）とは区別して表示する。カウント判定上はどちらも「時刻による判定はしない」点は同じ
-  const override = (window.staffShiftOverride || {})[name];
-  if (override && override.mode === 'undetermined') return { time: null, label: '出勤未定' };
+  // この時点まで来ている場合、出勤時間の個別上書きは無い（あれば既に上で return 済み）ので、
+  // シート由来の値だけを見ればよい
+  if (shiftStart) return { time: shiftStart, label: '出勤' };
   return null;
 }
 
