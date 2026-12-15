@@ -1544,7 +1544,7 @@ function computePublicReadyThreshold(name) {
     if (shiftOverride.mode === 'approx' && shiftOverride.time) return { time: shiftOverride.time, label: '出勤' };
   }
   const shiftStart = getEffectiveShiftStart(name);
-  const registeredDohanTime = (window.staffDohanTime || {})[name];
+  const registeredDohanTime = getEffectiveDohanTime(name);
   const unarrivedDohanInfo = findUnarrivedDohanInfo(name);
   if (unarrivedDohanInfo) {
     const dohanTime = unarrivedDohanInfo.parsed
@@ -8267,6 +8267,17 @@ function getEffectiveShiftStart(name) {
   const delay = window.todayOpenDelayMinutes || 0;
   return delay ? addMinutesToTimeString(sheetTime, delay) : sheetTime;
 }
+
+// 在籍スタッフ登録のシフト表に登録された「同伴」の目安時刻（window.staffDohanTime）も、
+// 出勤時間シートの値と同じく開店時間ベースの基準値なので、「本日の開店ずれ」が設定されていれば
+// 同じ分だけ加算する。ただし報告の文言から読み取れた具体的な同伴時刻（findUnarrivedDohanInfoの
+// parsed）は、その日その客との実際の約束時刻という確定情報のため、こちらは加算しない
+function getEffectiveDohanTime(name) {
+  const sheetTime = (window.staffDohanTime || {})[name] || null;
+  if (!sheetTime) return null;
+  const delay = window.todayOpenDelayMinutes || 0;
+  return delay ? addMinutesToTimeString(sheetTime, delay) : sheetTime;
+}
 function isApproxShiftOverride(name) {
   const override = (window.staffShiftOverride || {})[name];
   return !!(override && override.mode === 'approx' && override.time);
@@ -8356,7 +8367,7 @@ function computeStaffReadyThreshold(name) {
   // 入ってくることが多いため、ヘアメ表より先にチェックする（ヘアメ表が古いまま残っていても、
   // 同伴の報告があればそちらを優先して反映する）
   const shiftStart = getEffectiveShiftStart(name);
-  const registeredDohanTime = (window.staffDohanTime || {})[name];
+  const registeredDohanTime = getEffectiveDohanTime(name);
   const unarrivedDohanInfo = findUnarrivedDohanInfo(name);
   if (unarrivedDohanInfo) {
     // 文言内に時刻が無い場合、出勤時間より先に「在籍スタッフ登録」のシフト表に登録済みの
@@ -8561,7 +8572,7 @@ function renderTodayOpenDelayBoxHtml() {
   ).join('');
   return `
     <div style="margin:0 0 12px;padding:10px;background:var(--surface2);border:1px solid var(--accent-dim);border-radius:6px;">
-      <div style="font-size:11px;color:var(--text-dim);margin-bottom:8px;">本日の開店ずれ（内勤のみ設定可）</div>
+      <div style="font-size:11px;color:var(--text-dim);margin-bottom:8px;">本日の開店ずれ（内勤のみ設定可・出勤時間とシート登録済みの同伴目安時刻の両方に反映）</div>
       <div class="mr-row">
         <label class="mr-label">ずれ幅</label>
         <select id="openDelaySelect" class="mr-input">${optionsHtml}</select>
