@@ -42,6 +42,7 @@
   const staffDohanTimeRef = ref(db, 'staffDohanTime');
   const staffHairMakeRef = ref(db, 'staffHairMakeStart');
   const staffShiftOverrideRef = ref(db, 'staffShiftOverride');
+  const todayOpenDelayRef = ref(db, 'todayOpenDelay');
   const tsukeActiveRef = ref(db, 'tsukemawashiActive');
   const tsukeLogRef = ref(db, 'tsukemawashiLog');
   const tsukeCancelableJoinsRef = ref(db, 'tsukemawashiCancelableJoins');
@@ -168,6 +169,13 @@
   window.fbClearStaffShiftOverride = function() {
     if (isViewOnlyMode()) return;
     set(staffShiftOverrideRef, null).catch(e => console.error('FB staffShiftOverride clear error:', e));
+  };
+
+  // 開店時間が遅い日に、個別上書きの無い人全員の出勤時間をまとめて後ろ倒しにする「本日の開店ずれ」（分単位）。
+  // 0を渡すと解除（本日分リセットでも自動的にここを呼んで解除する）
+  window.fbSaveTodayOpenDelay = function(minutes) {
+    if (isViewOnlyMode()) return;
+    set(todayOpenDelayRef, minutes || null).catch(e => console.error('FB todayOpenDelay save error:', e));
   };
 
   // 付け回し：今まさに誰がどの卓についているか（{幹部名: {tableKey, tanto, guestName, startedAt}}）を保存
@@ -524,6 +532,13 @@
     window.staffShiftOverride = snapshot.val() || {};
     (window._readySyncFlags = window._readySyncFlags || {}).shiftOverride = true;
     try { localStorage.setItem('tableManager_staffShiftOverride', JSON.stringify(window.staffShiftOverride)); } catch(e) {}
+    if (typeof refreshAttendanceViews === 'function') refreshAttendanceViews();
+  });
+  // 「本日の開店ずれ」をリアルタイム受信
+  onValue(todayOpenDelayRef, (snapshot) => {
+    window.todayOpenDelayMinutes = snapshot.val() || 0;
+    (window._readySyncFlags = window._readySyncFlags || {}).openDelay = true;
+    try { localStorage.setItem('tableManager_todayOpenDelay', String(window.todayOpenDelayMinutes)); } catch(e) {}
     if (typeof refreshAttendanceViews === 'function') refreshAttendanceViews();
   });
 
@@ -1563,7 +1578,7 @@ function sortedJson(obj) {
 function publishPublicReadyTimes() {
   try {
     const f = window._readySyncFlags || {};
-    if (!(f.guests && f.shift && f.dohan && f.hair && f.dayStatus && f.publicReady && f.earlyArrive && f.shiftOverride && window._staffListFbSynced)) return;
+    if (!(f.guests && f.shift && f.dohan && f.hair && f.dayStatus && f.publicReady && f.earlyArrive && f.shiftOverride && f.openDelay && window._staffListFbSynced)) return;
     if (!window.fbSavePublicReadyTime) return;
     const day = publicReadyDayKey();
     const { times, arrived } = computePublicReadyTimes();
@@ -6662,6 +6677,11 @@ function loadStaff() {
   } catch(e) {}
   if (!window.staffShiftOverride) window.staffShiftOverride = {};
   try {
+    const rawOpenDelay = localStorage.getItem('tableManager_todayOpenDelay');
+    if (rawOpenDelay) window.todayOpenDelayMinutes = parseInt(rawOpenDelay, 10) || 0;
+  } catch(e) {}
+  if (!window.todayOpenDelayMinutes) window.todayOpenDelayMinutes = 0;
+  try {
     const rawStaffPasswords = localStorage.getItem('tableManager_staffPasswords');
     if (rawStaffPasswords) window.staffPasswords = JSON.parse(rawStaffPasswords);
   } catch(e) {}
@@ -7522,6 +7542,10 @@ function doResetReports(dateKey) {
   // 当日の営業は終わったとみなし、翌朝6時を待たずにここでクリアする
   window.staffEarlyArrive = {};
   if (window.fbClearStaffEarlyArrive) window.fbClearStaffEarlyArrive();
+  // 「本日の開店ずれ」も当日限りなので、翌営業日に持ち越さないようここで解除する
+  window.todayOpenDelayMinutes = 0;
+  try { localStorage.setItem('tableManager_todayOpenDelay', '0'); } catch(e) {}
+  if (window.fbSaveTodayOpenDelay) window.fbSaveTodayOpenDelay(0);
   if (typeof refreshAttendanceViews === 'function') refreshAttendanceViews();
 
   renderTables();
@@ -8236,7 +8260,12 @@ function getEffectiveShiftStart(name) {
   const override = (window.staffShiftOverride || {})[name];
   if (override && override.mode === 'undetermined') return null;
   if (override && override.mode === 'approx' && override.time) return override.time;
-  return (window.staffShiftStart || {})[name] || null;
+  const sheetTime = (window.staffShiftStart || {})[name] || null;
+  if (!sheetTime) return null;
+  // 「本日の開店ずれ」が設定されていれば、個別上書きの無い人のシート時刻にだけ加算する
+  // （個別上書きは上で既にreturn済みのため、ここに来るのは上書きの無い人だけ）
+  const delay = window.todayOpenDelayMinutes || 0;
+  return delay ? addMinutesToTimeString(sheetTime, delay) : sheetTime;
 }
 function isApproxShiftOverride(name) {
   const override = (window.staffShiftOverride || {})[name];
@@ -8430,6 +8459,7 @@ function openAttendanceBreakdown(mode) {
   }).join('');
   const title = mode === 'priority' ? '本日出勤の内訳（付け回し用）' : '本日出勤の内訳（内勤フォーム用）';
   const adminHintHtml = canToggle ? '<p style="font-size:11px;color:var(--text-dim);margin:0 0 6px;line-height:1.5;">決まった出勤時間より早く来た人は、行をタップすると「出勤済み」になります（もう一度タップで解除）。✎をタップすると、逆に遅くなる場合などに出勤時間を個別に調整できます。</p>' : '';
+  const openDelayBoxHtml = canToggle ? renderTodayOpenDelayBoxHtml() : '';
   modal.innerHTML = `
     <div class="modal" style="max-width:360px;max-height:80vh;display:flex;flex-direction:column;">
       <div class="modal-header">
@@ -8437,6 +8467,7 @@ function openAttendanceBreakdown(mode) {
         <button onclick="document.getElementById('attendanceBreakdownModal').classList.remove('show')" style="background:none;border:none;color:var(--text-dim);font-size:18px;cursor:pointer;">✕</button>
       </div>
       <div class="modal-body" style="overflow-y:auto;overscroll-behavior:contain;">
+        ${openDelayBoxHtml}
         ${adminHintHtml}
         ${rows || '<p style="color:var(--text-dim);text-align:center;">スタッフが未登録です</p>'}
       </div>
@@ -8519,6 +8550,36 @@ function clearShiftOverride(name) {
   saveShiftOverride(name, null);
   document.getElementById('shiftOverrideModal').classList.remove('show');
   showToast(`${name}の出勤時間をシートの時刻に戻しました`);
+}
+
+// 開店時間が遅い日用の「本日の開店ずれ」設定欄（本日出勤の内訳モーダルの先頭に表示、内勤のみ）
+function renderTodayOpenDelayBoxHtml() {
+  const current = window.todayOpenDelayMinutes || 0;
+  const options = [0, 30, 60, 90, 120];
+  const optionsHtml = options.map(m =>
+    `<option value="${m}" ${m === current ? 'selected' : ''}>${m ? '+' + m + '分' : 'なし'}</option>`
+  ).join('');
+  return `
+    <div style="margin:0 0 12px;padding:10px;background:var(--surface2);border:1px solid var(--accent-dim);border-radius:6px;">
+      <div style="font-size:11px;color:var(--text-dim);margin-bottom:8px;">本日の開店ずれ（内勤のみ設定可）</div>
+      <div class="mr-row">
+        <label class="mr-label">ずれ幅</label>
+        <select id="openDelaySelect" class="mr-input">${optionsHtml}</select>
+        <button class="btn btn-primary" onclick="applyTodayOpenDelay()" style="width:auto;padding:6px 14px;font-size:12px;flex-shrink:0;">設定</button>
+      </div>
+      <div style="font-size:10.5px;color:var(--text-dim);margin-top:4px;">現在：<b style="color:#d8b968;">${current ? '+' + current + '分' : 'なし'}</b>（個別に調整済みの人は対象外／本日分リセットで自動解除）</div>
+    </div>`;
+}
+
+function applyTodayOpenDelay() {
+  if (localStorage.getItem('rj_role') !== 'admin') { showToast('この操作は内勤のみ可能です'); return; }
+  const el = document.getElementById('openDelaySelect');
+  const minutes = parseInt(el && el.value, 10) || 0;
+  window.todayOpenDelayMinutes = minutes;
+  try { localStorage.setItem('tableManager_todayOpenDelay', String(minutes)); } catch(e) {}
+  if (window.fbSaveTodayOpenDelay) window.fbSaveTodayOpenDelay(minutes);
+  refreshAttendanceViews();
+  showToast(minutes ? `本日の開店ずれを+${minutes}分に設定しました` : '本日の開店ずれを解除しました');
 }
 
 // ヘルプ欄などの自由入力テキストから、含まれるスタッフ名を貪欲マッチで抽出する
