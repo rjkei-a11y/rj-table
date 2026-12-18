@@ -5248,7 +5248,7 @@ function renderFirstTab() {
           <div id="firstCountCell-${g.id}" onclick="event.stopPropagation();confirmCountChange(${g.id}, this)" style="width:100%;text-align:center;background:var(--surface2);border:1px solid var(--border);border-radius:4px;color:var(--text);font-family:var(--font-main);font-size:12px;padding:5px 2px;cursor:pointer;">${countLabel}</div>
         </td>`;
         rows += `<td${rowspan} style="${allDone?'background:#d4edda;':''}">
-          <div class="editable" onclick="editFirstGroup(${g.id},'tableNum',this)" style="font-weight:700;color:var(--accent);padding:2px 0;">${g.tableNum||''}</div>
+          <div class="editable" onclick="editFirstGroup(${g.id},'tableNum',this)" style="font-weight:700;color:var(--accent);padding:2px 0;">${g.isEda ? '卓番:' : ''}${g.tableNum||''}</div>
           ${g.isEda ? `<div onclick="event.stopPropagation();editFirstGroup(${g.id},'edaReferrer',this)" style="font-size:10px;color:var(--accent);border-top:1px solid var(--border);padding-top:2px;margin-top:2px;cursor:pointer;">幹担当:${g.edaReferrer ? g.edaReferrer : '未入力'}</div>` : ''}
         </td>`;
       }
@@ -8059,7 +8059,7 @@ function renderPastFirstTable(archiveData) {
         const countLabel = g.isEda ? `枝${g.count||''}名` : (g.count ? `${g.count}名` : '-');
         rows += `<td style="text-align:center;${doneStyle}"${rowspan}>${countLabel}</td>`;
         rows += `<td style="${doneStyle}"${rowspan}>
-          <div style="font-weight:700;color:var(--accent);">${esc(g.tableNum)}</div>
+          <div style="font-weight:700;color:var(--accent);">${g.isEda ? '卓番:' : ''}${esc(g.tableNum)}</div>
           ${g.isEda ? `<div style="font-size:10px;color:var(--accent);border-top:1px solid var(--border);padding-top:2px;margin-top:2px;">幹担当:${g.edaReferrer ? esc(g.edaReferrer) : '未入力'}</div>` : ''}
         </td>`;
       }
