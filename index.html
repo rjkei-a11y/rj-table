@@ -338,11 +338,16 @@
     set(ref(db, 'staffPasswords/' + name), entry).catch(e => console.error('FB staffPassword save error:', e));
   };
 
-  // Firebaseに卓状況（フロア構成）を保存
+  // Firebaseに卓状況（フロア構成）を保存。
+  // Firebase Realtime Databaseは文字列キーのオブジェクトを保存順どおりには返さず、読み出し時に
+  // 辞書順（アルファベット順）に並び替えてしまう仕様のため、「floorDataのキー順＝フロア表示順」を
+  // そのまま保存すると、再読み込みや他端末との同期のたびに並びが崩れてしまう（実際に発生した）。
+  // そのため、並び順そのものを配列（order）として別途保存し、キー順には依存しないようにする
   window.fbSaveFloor = function(floorDataObj) {
     if (isViewOnlyMode()) return;
     const hasData = floorDataObj && Object.keys(floorDataObj).length > 0;
-    set(floorRef, hasData ? floorDataObj : null).catch(e => console.error('FB floor save error:', e));
+    const payload = hasData ? { order: Object.keys(floorDataObj), floors: floorDataObj } : null;
+    set(floorRef, payload).catch(e => console.error('FB floor save error:', e));
   };
 
   // Firebaseに本日の報告状況（休み・有休・半休・予定未定）を保存
@@ -733,15 +738,30 @@
     if (typeof refreshAliasModalIfOpen === 'function') refreshAliasModalIfOpen();
   });
 
-  // Firebaseから卓状況（フロア構成）をリアルタイム受信
+  // Firebaseから卓状況（フロア構成）をリアルタイム受信。
+  // 新形式は{order:[フロア名,...], floors:{フロア名:[卓番,...]}}。orderは実配列なので
+  // Firebaseでも並び順が保たれ、受信側はorderの順番どおりにオブジェクトを組み立て直すことで
+  // 「キー順＝表示順」を壊さずに済む（旧形式＝フロア名キーのプレーンオブジェクトのデータが
+  // まだ残っている場合は、暫定的にそのキー順のまま使う。並びがアルファベット順になっている
+  // 可能性があるため、一度フロア設定を保存し直せば新形式に移行して以降崩れなくなる）
   onValue(floorRef, (snapshot) => {
     const data = snapshot.val();
+    if (!data || typeof data !== 'object') return;
+    let ordered = null;
+    if (Array.isArray(data.order) && data.floors && typeof data.floors === 'object') {
+      ordered = {};
+      data.order.forEach(name => { if (Array.isArray(data.floors[name])) ordered[name] = data.floors[name]; });
+      Object.keys(data.floors).forEach(name => { if (!(name in ordered) && Array.isArray(data.floors[name])) ordered[name] = data.floors[name]; });
+    } else if (Object.values(data).some(v => Array.isArray(v))) {
+      // 旧形式（フロア名キーのプレーンオブジェクト）との後方互換
+      ordered = data;
+    }
     // フロア名は設定で変わる（V/A/B決め打ちでなくなった）ため、キー名ではなく「各フロアが
     // 卓番の配列を持っている」という形だけで有効なデータかどうかを判定する
-    if (data && typeof data === 'object' && Object.keys(data).length && Object.values(data).some(v => Array.isArray(v))) {
-      window._fbFloorData = data;
+    if (ordered && Object.keys(ordered).length) {
+      window._fbFloorData = ordered;
       if (typeof floorData !== 'undefined') {
-        floorData = data;
+        floorData = ordered;
         try { localStorage.setItem('rj_floorData', JSON.stringify(floorData)); } catch(e) {}
         if (window.renderFloorStatus) window.renderFloorStatus();
         if (window.refreshFloorModalIfOpen) window.refreshFloorModalIfOpen();
