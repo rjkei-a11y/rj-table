@@ -736,7 +736,9 @@
   // Firebaseから卓状況（フロア構成）をリアルタイム受信
   onValue(floorRef, (snapshot) => {
     const data = snapshot.val();
-    if (data && typeof data === 'object' && (data.V || data.A || data.B)) {
+    // フロア名は設定で変わる（V/A/B決め打ちでなくなった）ため、キー名ではなく「各フロアが
+    // 卓番の配列を持っている」という形だけで有効なデータかどうかを判定する
+    if (data && typeof data === 'object' && Object.keys(data).length && Object.values(data).some(v => Array.isArray(v))) {
       window._fbFloorData = data;
       if (typeof floorData !== 'undefined') {
         floorData = data;
@@ -2759,7 +2761,7 @@ function renderEmptyTablesArea() {
     if (g.arrived) usedKeys.add(key);
     else reservedKeys.add(key);
   });
-  const allTables = [...(floorData.V||[]), ...(floorData.A||[]), ...(floorData.B||[])];
+  const allTables = Object.values(floorData).flat();
   const emptyTables = allTables.filter(t => !usedKeys.has(t.toUpperCase()));
   const emptyTablesHtml = emptyTables.map(t => reservedKeys.has(t.toUpperCase())
     ? `<span style="color:#2ecc71;font-weight:700;">${t}</span>`
@@ -3964,7 +3966,7 @@ function buildTsukeFloorBoxesHtml() {
     const edaFreeLabel = (g.isEda && g.edaReferrer) ? '・' + g.edaReferrer + 'フリー' : '';
     infoMap[key].push({ guestId: 'first_' + g.id, fgid: g.id, tanto: photoNames.join('/'), photoDisplay: buildFirstGroupPhotoDisplay(g.rows), name: `初回${count ? count+'名' : ''}${edaFreeLabel}`, help: '', isFirst: true, actualArrive: g.actualArrive || '', stayMinutes: g.stayMinutes || null });
   });
-  const floors = ['V', 'A', 'B'];
+  const floors = Object.keys(floorData);
   const colsHtml = floors.map(f => {
     const nums = (floorData[f] || []).slice();
     const boxesHtml = nums.map(t => {
@@ -4022,9 +4024,11 @@ function buildTsukeFloorBoxesHtml() {
         </div>`;
       }).join('<div style="height:4px;"></div>');
     }).join('');
-    return `<div><div style="font-size:10px;color:var(--text-dim);text-align:center;margin-bottom:5px;">${f}フロア</div><div style="display:flex;flex-direction:column;gap:5px;">${boxesHtml}</div></div>`;
+    return `<div style="flex:1;min-width:0;"><div style="font-size:10px;color:var(--text-dim);text-align:center;margin-bottom:5px;">${f}フロア</div><div style="display:flex;flex-direction:column;gap:5px;">${boxesHtml}</div></div>`;
   }).join('');
-  return `<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">${colsHtml}</div>`;
+  // フロアの数は設定で変わる（固定3列グリッドだと、増減時に列が余ったり詰まったりしてしまう）ため、
+  // flexで各フロアの幅を均等に伸び縮みさせる（renderFloorStatusの本体卓状況欄と同じ考え方）
+  return `<div style="display:flex;gap:8px;">${colsHtml}</div>`;
 }
 
 // 幹部稼働カード（2列）を組み立てる。担当・お客様名ごとに合算し、対応順（古い方が上）で並べる
@@ -4920,7 +4924,7 @@ function renderFloorStatus() {
     }
   }
 
-  const floors = ['V','A','B'];
+  const floors = Object.keys(floorData);
   area.innerHTML = floors.map(f => {
     const tables = floorData[f] || [];
     return `
@@ -5059,6 +5063,11 @@ function refreshFloorModalIfOpen() {
   }
 }
 
+// フロアの名前・数は店によって違うため、この画面でフロアの追加・削除・改名ができるようにしてある。
+// floorDataはオブジェクトのキー自体がフロア名（表示ラベル）を兼ねており、キーの並び順がそのまま
+// フロアの表示順になる。編集中（保存前）の内容は window._floorDraft に名前・卓番リストの配列として
+// 保持し、追加・削除のたびにDOMの入力内容をそこへ同期してから再描画する（他の列の入力途中の内容を
+// 失わないため）
 function openFloorSettings() {
   let modal = document.getElementById('floorModal');
   if (!modal) {
@@ -5067,37 +5076,87 @@ function openFloorSettings() {
     modal.id = 'floorModal';
     document.body.appendChild(modal);
   }
-  const floors = ['V','A','B'];
+  window._floorDraft = Object.keys(floorData).map(k => ({ name: k, tables: (floorData[k] || []).slice() }));
+  renderFloorSettingsModal();
+  modal.classList.add('show');
+}
+
+function renderFloorSettingsModal() {
+  const modal = document.getElementById('floorModal');
+  if (!modal) return;
+  const draft = window._floorDraft || [];
+  const esc = (s) => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   modal.innerHTML = `
-    <div class="modal" style="max-width:360px;">
+    <div class="modal" style="max-width:460px;">
       <div class="modal-header">
         <span>卓状況 編集</span>
         <button onclick="document.getElementById('floorModal').classList.remove('show')" style="background:none;border:none;color:var(--text-dim);font-size:18px;cursor:pointer;">✕</button>
       </div>
       <div class="modal-body">
-        <p style="font-size:11px;color:var(--text-dim);margin-bottom:12px;">1行に1卓ずつ入力（例：V1）</p>
-        <div style="display:flex;gap:10px;">
-          ${floors.map(f => `
-            <div style="flex:1;">
-              <div style="font-size:11px;color:var(--accent);font-weight:700;margin-bottom:4px;">${f}フロア</div>
-              <textarea id="floorInput_${f}" style="width:100%;min-height:160px;background:var(--surface2);border:1px solid var(--border);border-radius:5px;color:var(--text);font-family:var(--font-main);font-size:12px;padding:8px;outline:none;resize:none;">${(floorData[f]||[]).join('\n')}</textarea>
+        <p style="font-size:11px;color:var(--text-dim);margin-bottom:12px;">フロア名の変更・追加・削除ができます。卓番は1行に1卓ずつ入力（例：V1）</p>
+        <div style="display:flex;gap:10px;overflow-x:auto;padding-bottom:4px;">
+          ${draft.map((f, i) => `
+            <div style="flex:1;min-width:110px;">
+              <div style="display:flex;align-items:center;gap:4px;margin-bottom:4px;">
+                <input type="text" class="floor-name-input" data-floor-idx="${i}" value="${esc(f.name)}" placeholder="フロア名" style="flex:1;min-width:0;background:var(--surface2);border:1px solid var(--border);border-radius:4px;color:var(--accent);font-weight:700;font-size:12px;padding:4px 6px;font-family:var(--font-main);outline:none;">
+                <button onclick="removeFloorColumn(${i})" title="このフロアを削除" style="flex-shrink:0;background:none;border:1px solid #c0392b;border-radius:4px;color:#c0392b;font-size:13px;padding:2px 7px;cursor:pointer;line-height:1.4;font-family:var(--font-main);">✕</button>
+              </div>
+              <textarea class="floor-table-input" data-floor-idx="${i}" style="width:100%;min-height:160px;background:var(--surface2);border:1px solid var(--border);border-radius:5px;color:var(--text);font-family:var(--font-main);font-size:12px;padding:8px;outline:none;resize:none;">${esc((f.tables || []).join('\n'))}</textarea>
             </div>
           `).join('')}
         </div>
+        <button class="btn btn-ghost" onclick="addFloorColumn()" style="width:100%;margin-top:10px;">＋ フロアを追加</button>
       </div>
       <div class="modal-footer">
         <button class="btn btn-ghost" onclick="resetFloorData()">デフォルトに戻す</button>
         <button class="btn btn-primary" onclick="saveFloorFromModal()">保存</button>
       </div>
     </div>`;
-  modal.classList.add('show');
+}
+
+// 画面上の各フロア列（名前欄・卓番欄）の現在の入力内容を、追加・削除・保存の前に必ずwindow._floorDraftへ
+// 書き戻す。これをしないと、別の列を追加・削除した時の再描画で、既に入力済みだった他の列の内容が消えてしまう
+function syncFloorDraftFromDom() {
+  if (!window._floorDraft) return;
+  document.querySelectorAll('.floor-name-input').forEach(el => {
+    const i = parseInt(el.dataset.floorIdx, 10);
+    if (window._floorDraft[i]) window._floorDraft[i].name = el.value;
+  });
+  document.querySelectorAll('.floor-table-input').forEach(el => {
+    const i = parseInt(el.dataset.floorIdx, 10);
+    if (window._floorDraft[i]) window._floorDraft[i].tables = el.value.split('\n').map(s => s.trim()).filter(Boolean);
+  });
+}
+
+function addFloorColumn() {
+  syncFloorDraftFromDom();
+  if (!window._floorDraft) window._floorDraft = [];
+  window._floorDraft.push({ name: '', tables: [] });
+  renderFloorSettingsModal();
+}
+
+function removeFloorColumn(idx) {
+  syncFloorDraftFromDom();
+  if (!window._floorDraft) return;
+  window._floorDraft.splice(idx, 1);
+  renderFloorSettingsModal();
 }
 
 function saveFloorFromModal() {
-  ['V','A','B'].forEach(f => {
-    const raw = document.getElementById('floorInput_'+f).value;
-    floorData[f] = raw.split('\n').map(s=>s.trim()).filter(Boolean);
-  });
+  syncFloorDraftFromDom();
+  const draft = window._floorDraft || [];
+  if (!draft.length) { showToast('フロアを1つ以上残してください'); return; }
+  const names = draft.map(f => (f.name || '').trim());
+  if (names.some(n => !n)) { showToast('フロア名を入力してください'); return; }
+  const seen = new Set();
+  for (const n of names) {
+    const norm = n.toUpperCase();
+    if (seen.has(norm)) { showToast(`フロア名「${n}」が重複しています`); return; }
+    seen.add(norm);
+  }
+  const next = {};
+  draft.forEach((f, i) => { next[names[i]] = f.tables || []; });
+  floorData = next;
   saveFloorData();
   document.getElementById('floorModal').classList.remove('show');
   renderFloorStatus();
@@ -5732,9 +5791,7 @@ function parseBaanaiAssignments(text) {
   if (!text) return result;
   const aliasIndex = buildAliasIndex();
   // 長い卓番から先にマッチさせる（"A1"と"A10"のような番号がどちらもある場合の誤マッチ防止）
-  const allTables = [...new Set([
-    ...(floorData.V || []), ...(floorData.A || []), ...(floorData.B || [])
-  ].map(t => t.toUpperCase()))].sort((a, b) => b.length - a.length);
+  const allTables = [...new Set(Object.values(floorData).flat().map(t => t.toUpperCase()))].sort((a, b) => b.length - a.length);
   const normalizeTablePrefix = (s) => s.toUpperCase().replace(/^P(?=\d)/, 'V');
   const tokens = text.split(/[\s,、,\/]+/).map(s => s.trim()).filter(Boolean);
   tokens.forEach(token => {
@@ -5792,15 +5849,15 @@ function loadBaanai() {
 }
 
 // ===== RENDER VIEW =====
-// 卓番ソート: V・P（同フロア）→A→B→その他、番号順
+// 卓番ソート: floorDataに設定されている順番のフロア→番号順（Pで始まる卓番はVフロアの卓として扱う）。
+// どのフロアの卓番リストにも登録が無い卓番（新規追加直後など）は一番最後に回す
 function tableNumSort(a, b) {
+  const floors = Object.keys(floorData);
   const getGroup = (t) => {
-    if (!t) return 9;
-    const p = t[0].toUpperCase();
-    if (p === 'V' || p === 'P') return 0; // VとPは同グループ
-    if (p === 'A') return 1;
-    if (p === 'B') return 2;
-    return 9;
+    if (!t) return floors.length;
+    const key = t.toUpperCase().replace(/^P/, 'V');
+    const idx = floors.findIndex(f => (floorData[f] || []).some(x => x.toUpperCase() === key));
+    return idx === -1 ? floors.length : idx;
   };
   const numA = parseInt((a.tableNum || '').replace(/[^0-9]/g,'')) || 0;
   const numB = parseInt((b.tableNum || '').replace(/[^0-9]/g,'')) || 0;
@@ -5862,8 +5919,8 @@ function renderView() {
   // 担当者別卓数集計（被り表示）
   updateTantoStats();
 
-  // 全卓をV→A→Bの順に並べて表示
-  const allFloorTables = [...(floorData.V||[]), ...(floorData.A||[]), ...(floorData.B||[])];
+  // 全卓を設定されているフロアの順に並べて表示
+  const allFloorTables = Object.values(floorData).flat();
   // 卓番→ゲストのマップ
   const tableMap = {};
   active.forEach(g => {
@@ -5910,11 +5967,11 @@ function renderView() {
   });
 
   // 全卓を順番に表示（フロアごとに区切り）
-  const floors = ['V','A','B'];
-  floors.forEach(floor => {
+  const floors = Object.keys(floorData);
+  floors.forEach((floor, floorIdx) => {
     const tables = floorData[floor] || [];
     if (!tables.length) return;
-    html += `<div style="font-size:11px;font-weight:700;color:var(--accent);letter-spacing:0.1em;padding:6px 0 4px;border-bottom:1px solid var(--accent-dim);margin-bottom:4px;margin-top:${floor==='V'?'0':'12px'};">${floor}フロア</div>`;
+    html += `<div style="font-size:11px;font-weight:700;color:var(--accent);letter-spacing:0.1em;padding:6px 0 4px;border-bottom:1px solid var(--accent-dim);margin-bottom:4px;margin-top:${floorIdx===0?'0':'12px'};">${floor}フロア</div>`;
     tables.forEach(t => {
     const gs = tableMapMulti[t.toUpperCase()];
     if (gs && gs.length) {
