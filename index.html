@@ -4693,13 +4693,34 @@ function openTsukeLeaveUndoDialog(guestId, name) {
   overlay.onclick = (e) => { if (e.target === overlay) closeTsukeLeaveUndoDialog(); };
   const escapedName = name.replace(/'/g, "\\'");
   overlay.innerHTML = `<div style="background:#1a1a1a;border:1px solid #333;border-radius:10px;padding:20px;max-width:300px;width:100%;text-align:center;">
-    <div style="font-size:13.5px;color:#f0ece0;margin-bottom:16px;line-height:1.6;">${name}さんの「離れる」をキャンセルして、この卓に復帰させますか？</div>
+    <div style="font-size:13.5px;color:#f0ece0;margin-bottom:16px;line-height:1.6;">${name}さんをもう一度この卓に着けますか？</div>
     <div style="display:flex;gap:10px;">
       <button onclick="closeTsukeLeaveUndoDialog()" style="flex:1;padding:10px;background:transparent;border:1px solid #555;border-radius:6px;color:#888;font-size:13px;cursor:pointer;font-family:var(--font-main);">やめる</button>
-      <button onclick="closeTsukeLeaveUndoDialog();cancelLastLeaveTsuke('${escapedName}','${guestId}');" style="flex:1;padding:10px;background:#c0392b;border:none;border-radius:6px;color:#fff;font-size:13px;font-weight:700;cursor:pointer;font-family:var(--font-main);">復帰させる</button>
+      <button onclick="closeTsukeLeaveUndoDialog();rejoinTsukeAfterDone('${escapedName}','${guestId}');" style="flex:1;padding:10px;background:var(--accent);border:none;border-radius:6px;color:#1a1400;font-size:13px;font-weight:700;cursor:pointer;font-family:var(--font-main);">着ける</button>
     </div>
+    <button onclick="closeTsukeLeaveUndoDialog();cancelLastLeaveTsuke('${escapedName}','${guestId}');" style="width:100%;margin-top:12px;padding:0;background:none;border:none;color:#777;font-size:11px;text-decoration:underline;cursor:pointer;font-family:var(--font-main);">さっきの「離れる」を誤操作として取り消す（元の時間のまま復帰）</button>
   </div>`;
   overlay.style.display = 'flex';
+}
+
+// 対応済（初回卓）のキャストを、新しい対応としてもう一度この卓に着けさせる。
+// cancelLastLeaveTsukeの「離れるを取り消す」（元の経過時間のまま復帰）とは違い、前回の対応記録は
+// そのまま残し、今まさに新しく着いた時刻からカウントし直す（2回目の対応として記録される）。
+// tsukeFirstCountToday・集計タブの着卓数（computeFirstTableCountsForSummary）はどちらも
+// 卓単位(guestId)の重複なしカウントのため、同じ卓に何度着いてもこの人の「初回着卓数」が
+// 二重に増えることはない
+function rejoinTsukeAfterDone(name, guestId) {
+  if (localStorage.getItem('rj_role') !== 'admin') { showToast('この操作は内勤のみ可能です'); return; }
+  const guest = resolveTsukeGuest(guestId);
+  if (!guest) return;
+  const tableKey = (guest.tableNum || '').toUpperCase().replace(/^P/, 'V');
+  doJoinTsuke(name, guestId, tableKey, guest.tanto || '', (guest.name || '').replace('△','').trim());
+  showToast(`${name}さんがもう一度${tableKey}卓に着きました`);
+  if (!window._tsukeCancelableJoins) window._tsukeCancelableJoins = {};
+  window._tsukeCancelableJoins[String(guestId) + '::' + name] = true;
+  if (window.fbSaveTsukeCancelableJoin) window.fbSaveTsukeCancelableJoin(String(guestId) + '::' + name, true);
+  renderTsukeModalIfOpen();
+  if (window._tsukeTablePopupGuestId != null) openTsukeTablePopup(guestId);
 }
 
 function closeTsukeLeaveUndoDialog() {
