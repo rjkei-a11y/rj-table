@@ -3313,9 +3313,13 @@ function rowHTML(no, g) {
   const arriveCellAttrs = canEditList ? `class="p-col-time editable" onclick="editCell(${g.id},'arrive',this)"` : `class="p-col-time"`;
   const tantoCellAttrs = canEditList ? `class="p-col-tanto editable" onclick="editCell(${g.id},'tanto',this)"` : `class="p-col-tanto"`;
   // 内勤ロールでは、お客様名・備考のいずれかに「新規」「初指名」「初回RP」系の文言が入っていたら、
-  // 見落とし防止のためそのセル全体の文字を赤くする（該当キャストロールには表示しないため対象外）
+  // 見落とし防止のためそのセル全体の文字を赤くする（該当キャストロールには表示しないため対象外）。
+  // 備考はそれに加えて、初回タブから飲直転換で出来た卓（firstKeyが付いている＝syncNominaoshiToTable
+  // 経由で作られた行）も赤くする。firstKeyが無い予定報告経由の行は、備考に「飲直」という文言が
+  // たまたま入っていても対象外にする（キャストが予定報告で入力した飲直は拾わない、という要望のため）
   const nameHighlight = canEditList && includesNewOrFirstRpText(g.name || '');
-  const noteHighlight = canEditList && includesNewOrFirstRpText(g.note || '');
+  const isFirstTabNomi = !!g.firstKey && /飲直/.test(g.note || '');
+  const noteHighlight = canEditList && (includesNewOrFirstRpText(g.note || '') || isFirstTabNomi);
   const nameCellAttrs = canEditList ? `class="p-col-guest editable" onclick="editCell(${g.id},'name',this)"${nameHighlight ? ' style="color:#e74c3c;"' : ''}` : `class="p-col-guest"`;
   const budgetCellAttrs = canEditList ? `class="p-col-keep editable" onclick="editCell(${g.id},'budget',this)"` : `class="p-col-keep"`;
   const helpCellAttrs = canEditList ? `class="p-col-help editable" onclick="openHelpEditPopup(${g.id})"` : `class="p-col-help" onclick="openHelpEditPopup(${g.id})" style="cursor:pointer;"`;
