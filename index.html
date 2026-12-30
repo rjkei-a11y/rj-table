@@ -682,6 +682,9 @@
     if (!window._fbTableListVisibleReceived) {
       window._fbTableListVisible = false;
       if (window.renderStaffStatus) window.renderStaffStatus();
+      // 予定卓数（❓表示）もこの瞬間に合わせて即座に安全側へ更新する。これが無いと、
+      // バックグラウンド復帰直後の再取得が完了するまでの間、素の数字が表示されたままになる
+      if (typeof updateStats === 'function') updateStats();
     }
     get(tableListVisibleRef).then((snapshot) => {
       const data = snapshot.val();
@@ -1279,7 +1282,11 @@ function applyTableListVisibility() {
   // 初期値のままボタンが表示されてしまい、実際は非公開なのにボタンだけ「公開中」に見えてしまう
   if (typeof updateTableListVisibleBtn === 'function') updateTableListVisibleBtn();
   if (localStorage.getItem('rj_role') !== 'host') return; // 内勤には常に表示するので対象外
-  const visible = window._fbTableListVisible !== false;
+  // Firebaseからこの設定をまだ一度も受信していない間（接続が不安定な端末での初回起動時など）は、
+  // 本当は公開/非公開のどちらか分からない。ここを「未受信＝公開扱い」にしていたため、実際は
+  // 非公開でも受信が遅れた端末では卓一覧タブが表示されたままになってしまう不具合があった。
+  // shouldMaskSensitiveFieldsと同じ基準（受信前は安全側＝非公開扱い）に合わせる
+  const visible = window._fbTableListVisibleReceived && window._fbTableListVisible !== false;
   const tabs = document.querySelectorAll('.tab');
   const panels = document.querySelectorAll('.panel');
   if (tabs[1]) tabs[1].style.display = visible ? '' : 'none';
@@ -1289,10 +1296,11 @@ function applyTableListVisibility() {
     switchTab('input');
   }
   // 公開設定の切り替え自体は卓一覧タブの表示/非表示しか制御しないため、既に画面に描画済みの
-  // 卓状況欄BOX（予定報告タブ）・全体タブの予算・備考表示が、切り替わる前の古い状態のまま
-  // 残ってしまう。切り替わった瞬間に再描画して、マスクの有無を確実に反映させる
+  // 卓状況欄BOX（予定報告タブ）・全体タブの予算・備考表示・予定卓数の❓表示が、切り替わる前の
+  // 古い状態のまま残ってしまう。切り替わった瞬間に再描画して、マスクの有無を確実に反映させる
   if (typeof renderFloorStatus === 'function') renderFloorStatus();
   if (typeof renderView === 'function' && document.getElementById('panel-view') && document.getElementById('panel-view').classList.contains('active')) renderView();
+  if (typeof updateStats === 'function') updateStats();
 }
 
 function applyRole(role) {
